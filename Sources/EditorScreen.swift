@@ -1,0 +1,1040 @@
+import SwiftUI
+import Photos
+import UIKit
+
+// MARK: - Zoomable canvas
+
+struct ZoomableImage: UIViewRepresentable {
+    let image: UIImage
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIScrollView {
+        let sv = UIScrollView()
+        sv.minimumZoomScale = 1
+        sv.maximumZoomScale = 6
+        sv.showsHorizontalScrollIndicator = false
+        sv.showsVerticalScrollIndicator = false
+        sv.bouncesZoom = true
+        sv.backgroundColor = .clear
+        sv.delegate = context.coordinator
+        sv.semanticContentAttribute = .forceLeftToRight
+        let iv = UIImageView(image: image)
+        iv.contentMode = .scaleAspectFit
+        iv.frame = sv.bounds
+        iv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        sv.addSubview(iv)
+        context.coordinator.imageView = iv
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTap(_:)))
+        tap.numberOfTapsRequired = 2
+        sv.addGestureRecognizer(tap)
+        return sv
+    }
+
+    func updateUIView(_ sv: UIScrollView, context: Context) {
+        guard let iv = context.coordinator.imageView else { return }
+        if iv.image !== image {
+            sv.setZoomScale(1, animated: false)
+            iv.image = image
+            iv.frame = sv.bounds
+        }
+    }
+
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        weak var imageView: UIImageView?
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+        @objc func doubleTap(_ g: UITapGestureRecognizer) {
+            guard let sv = g.view as? UIScrollView else { return }
+            sv.setZoomScale(sv.zoomScale > 1.01 ? 1 : 2.5, animated: true)
+        }
+    }
+}
+
+// MARK: - Prompt sheet for AI tools
+
+struct PromptSheet: View {
+    let tool: AITool
+    let onStart: (String, AIModel, UIImage?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var model: AIModel
+    @State private var second: UIImage?
+    @State private var showPicker = false
+    @State private var loadingSecond = false
+
+    init(tool: AITool, onStart: @escaping (String, AIModel, UIImage?) -> Void) {
+        self.tool = tool
+        self.onStart = onStart
+        _model = State(initialValue: tool.models[0])
+    }
+
+    private var ready: Bool {
+        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return hasText && (!tool.needsSecondImage || second != nil)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Theme.bg.ignoresSafeArea()
+                ScrollView {
+                    VStack(spacing: 14) {
+                        if tool.needsSecondImage { secondCard }
+                        promptCard
+                        if tool.models.count > 1 { modelCard }
+                        PrimaryButton(title: "ابدأ  •  " + (tool.models.count > 1 ? model.price : tool.price), icon: "sparkles") {
+                            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let m = model
+                            let s = second
+                            dismiss()
+                            onStart(t, m, s)
+                        }
+                        .disabled(!ready)
+                        .opacity(ready ? 1 : 0.45)
+                    }
+                    .padding(16)
+                }
+            }
+            .navigationTitle(tool.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("إلغاء") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .environment(\.layoutDirection, .rightToLeft)
+        .sheet(isPresented: $showPicker) {
+            PhotoPickerSheet(title: "الصورة الثانية") { asset in
+                loadingSecond = true
+                Task {
+                    let img = await PhotoLib.loadFull(asset, maxSide: 2048)
+                    second = img
+                    loadingSecond = false
+                }
+            }
+        }
+    }
+
+    private var promptCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(tool.placeholder)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.white)
+            TextField("اكتب هنا…", text: $text, axis: .vertical)
+                .lineLimit(3...6)
+                .padding(12)
+                .background(Theme.card2)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .foregroundColor(.white)
+            ForEach(tool.suggestions, id: \.self) { s in
+                Button { text = s } label: {
+                    HStack {
+                        Image(systemName: "lightbulb").foregroundColor(Theme.gold)
+                        Text(s)
+                            .font(.system(size: 13))
+                            .foregroundColor(.white)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(10)
+                    .background(Theme.card2.opacity(0.6))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+            Text("الكتابة بالإنجليزية تعطي نتيجة أدق.")
+                .font(.footnote)
+                .foregroundColor(Theme.sub)
+        }
+        .padding(16)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private var modelCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("النموذج")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.white)
+            ForEach(tool.models) { m in
+                Button { model = m } label: {
+                    HStack {
+                        Image(systemName: model == m ? "largecircle.fill.circle" : "circle")
+                            .foregroundColor(model == m ? Theme.accent2 : Theme.sub)
+                        Text(m.title).foregroundColor(.white).font(.system(size: 15))
+                        Spacer()
+                        PriceTag(text: m.price)
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+        }
+        .padding(16)
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    private var secondCard: some View {
+        Button { showPicker = true } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.card2)
+                    if let second = second {
+                        Image(uiImage: second).resizable().scaledToFill()
+                    } else if loadingSecond {
+                        ProgressView().tint(.white)
+                    } else {
+                        Image(systemName: "plus").foregroundColor(.white)
+                    }
+                }
+                .frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(second == nil ? "اختر الصورة الثانية" : "تم اختيار الصورة الثانية")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.white)
+                    Text("الصورة المفتوحة هي رقم 1، وهذه رقم 2")
+                        .font(.system(size: 12))
+                        .foregroundColor(Theme.sub)
+                }
+                Spacer()
+            }
+            .padding(12)
+            .background(Theme.card)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+    }
+}
+
+// MARK: - Editor data
+
+struct AdjustParam: Identifiable {
+    let id: Int
+    let title: String
+    let key: WritableKeyPath<FX.Adjust, Double>
+    let range: ClosedRange<Double>
+
+    static let all: [AdjustParam] = [
+        AdjustParam(id: 0, title: "إضاءة", key: \.brightness, range: -0.4...0.4),
+        AdjustParam(id: 1, title: "تباين", key: \.contrast, range: 0.6...1.6),
+        AdjustParam(id: 2, title: "تشبّع", key: \.saturation, range: 0.0...2.0),
+        AdjustParam(id: 3, title: "دفء", key: \.warmth, range: -1.0...1.0),
+        AdjustParam(id: 4, title: "حدّة", key: \.sharpness, range: 0.0...1.0),
+        AdjustParam(id: 5, title: "ظل الأطراف", key: \.vignette, range: 0.0...1.0),
+        AdjustParam(id: 6, title: "تمويه", key: \.blur, range: 0.0...1.0)
+    ]
+}
+
+enum Palette {
+    static let colors: [UIColor] = [
+        .white, .black,
+        UIColor(red: 1.0, green: 0.25, blue: 0.25, alpha: 1),
+        UIColor(red: 1.0, green: 0.78, blue: 0.20, alpha: 1),
+        UIColor(red: 0.25, green: 0.85, blue: 0.45, alpha: 1),
+        UIColor(red: 0.15, green: 0.60, blue: 1.0, alpha: 1),
+        UIColor(red: 0.62, green: 0.40, blue: 1.0, alpha: 1),
+        UIColor(red: 1.0, green: 0.45, blue: 0.75, alpha: 1)
+    ]
+}
+
+struct EditorCategory: Identifiable {
+    let id: String
+    let title: String
+    let icon: String
+
+    static let all: [EditorCategory] = [
+        EditorCategory(id: "ai", title: "ذكاء", icon: "sparkles"),
+        EditorCategory(id: "adjust", title: "ضبط", icon: "slider.horizontal.3"),
+        EditorCategory(id: "filters", title: "فلاتر", icon: "camera.filters"),
+        EditorCategory(id: "crop", title: "قص", icon: "crop.rotate"),
+        EditorCategory(id: "background", title: "الخلفية", icon: "person.crop.rectangle"),
+        EditorCategory(id: "text", title: "نص", icon: "textformat"),
+        EditorCategory(id: "draw", title: "رسم", icon: "pencil.tip.crop.circle"),
+        EditorCategory(id: "frame", title: "إطار", icon: "square.dashed")
+    ]
+}
+
+// MARK: - Editor
+
+struct EditorView: View {
+    let request: EditorRequest
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var original: UIImage?
+    @State private var current: UIImage?
+    @State private var history: [UIImage] = []
+    @State private var showOriginal = false
+    @State private var unsaved = false
+
+    @State private var busy = false
+    @State private var busyText = ""
+    @State private var note = ""
+    @State private var errorText = ""
+    @State private var showError = false
+
+    @State private var category = "ai"
+    @State private var started = false
+
+    @State private var adjust = FX.Adjust()
+    @State private var adjustIndex = 0
+    @State private var preview: UIImage?
+    @State private var previewBase: UIImage?
+    @State private var previewGen = 0
+
+    @State private var filterThumbs: [String: UIImage] = [:]
+
+    @State private var textValue = ""
+    @State private var textPos = CGPoint(x: 0.5, y: 0.5)
+    @State private var textSize: Double = 0.09
+    @State private var textColor = 0
+    @State private var textBold = true
+    @FocusState private var textFocused: Bool
+
+    @State private var strokes: [FX.Stroke] = []
+    @State private var live: [CGPoint] = []
+    @State private var drawColor = 2
+    @State private var drawWidth: Double = 0.012
+
+    @State private var promptTool: AITool?
+    @State private var share: ShareItem?
+
+    var body: some View {
+        ZStack {
+            Theme.bg.ignoresSafeArea()
+            VStack(spacing: 0) {
+                topBar
+                canvas
+                if !note.isEmpty {
+                    Text(note)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(Theme.good)
+                        .padding(.vertical, 6)
+                }
+                panel
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity)
+                    .background(Theme.card)
+                categoryBar
+            }
+            if busy { busyOverlay }
+        }
+        .preferredColorScheme(.dark)
+        .task { await loadImage() }
+        .alert("تنبيه", isPresented: $showError) {
+            Button("حسناً", role: .cancel) {}
+        } message: {
+            Text(errorText)
+        }
+        .sheet(item: $promptTool) { tool in
+            PromptSheet(tool: tool) { text, model, second in
+                runAI(tool, model: model, prompt: text, second: second)
+            }
+        }
+        .sheet(item: $share) { s in ShareSheet(items: [s.url]) }
+    }
+
+    private var busyOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.6).ignoresSafeArea()
+            VStack(spacing: 14) {
+                ProgressView().scaleEffect(1.4).tint(.white)
+                Text(busyText).foregroundColor(.white).font(.callout)
+            }
+            .padding(26)
+            .background(Theme.card)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+    }
+
+    // MARK: top bar
+
+    private var topBar: some View {
+        HStack(spacing: 14) {
+            circle("xmark") { dismiss() }
+            Spacer()
+            circle("arrow.uturn.backward") { undo() }
+                .disabled(history.isEmpty || busy)
+                .opacity(history.isEmpty ? 0.35 : 1)
+            compareButton
+            circle("square.and.arrow.up") { shareImage() }
+                .disabled(current == nil || busy)
+            Button { save() } label: {
+                Text("حفظ")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 9)
+                    .background(Theme.gradient)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(PressStyle())
+            .disabled(current == nil || busy)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+
+    private var compareButton: some View {
+        Image(systemName: "rectangle.on.rectangle")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundColor(.white)
+            .frame(width: 38, height: 38)
+            .background(showOriginal ? Theme.accent : Theme.card2)
+            .clipShape(Circle())
+            .onLongPressGesture(minimumDuration: 0.01, maximumDistance: 60, perform: {}, onPressingChanged: { pressing in
+                showOriginal = pressing
+            })
+    }
+
+    private func circle(_ icon: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 38, height: 38)
+                .background(Theme.card2)
+                .clipShape(Circle())
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    // MARK: canvas
+
+    private var shown: UIImage? {
+        if showOriginal { return original }
+        if category == "adjust", let p = preview { return p }
+        return current
+    }
+
+    private var canvas: some View {
+        GeometryReader { geo in
+            ZStack {
+                if let img = shown {
+                    if (category == "text" || category == "draw") && !showOriginal {
+                        overlayCanvas(img, geo.size)
+                    } else {
+                        ZoomableImage(image: img)
+                    }
+                } else {
+                    ProgressView().tint(.white)
+                }
+                if showOriginal {
+                    VStack {
+                        Text("الأصل")
+                            .font(.caption)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.black.opacity(0.65))
+                            .foregroundColor(.white)
+                            .clipShape(Capsule())
+                        Spacer()
+                    }
+                    .padding(.top, 10)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .environment(\.layoutDirection, .leftToRight)
+    }
+
+    private func fitRect(_ image: CGSize, _ box: CGSize) -> CGRect {
+        guard image.width > 0, image.height > 0, box.width > 0, box.height > 0 else { return .zero }
+        let k = min(box.width / image.width, box.height / image.height)
+        let w = image.width * k
+        let h = image.height * k
+        return CGRect(x: (box.width - w) / 2, y: (box.height - h) / 2, width: w, height: h)
+    }
+
+    private func overlayCanvas(_ img: UIImage, _ box: CGSize) -> some View {
+        let r = fitRect(img.size, box)
+        return ZStack {
+            Image(uiImage: img)
+                .resizable()
+                .frame(width: r.width, height: r.height)
+                .position(x: r.midX, y: r.midY)
+            if category == "text" {
+                textOverlay(r)
+            } else {
+                drawOverlay(r)
+            }
+        }
+        .frame(width: box.width, height: box.height)
+    }
+
+    private func textOverlay(_ r: CGRect) -> some View {
+        let fontSize = max(8, CGFloat(textSize) * r.width)
+        return ZStack {
+            Text(textValue.isEmpty ? "اكتب نصك" : textValue)
+                .font(.system(size: fontSize, weight: textBold ? .heavy : .regular))
+                .foregroundColor(Color(Palette.colors[textColor]))
+                .multilineTextAlignment(.center)
+                .shadow(color: .black.opacity(0.6), radius: fontSize * 0.12, x: 0, y: 1)
+                .opacity(textValue.isEmpty ? 0.5 : 1)
+                .frame(maxWidth: r.width * 0.96)
+                .position(x: r.minX + textPos.x * r.width, y: r.minY + textPos.y * r.height)
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+                    let x = min(max((v.location.x - r.minX) / r.width, 0.02), 0.98)
+                    let y = min(max((v.location.y - r.minY) / r.height, 0.02), 0.98)
+                    textPos = CGPoint(x: x, y: y)
+                })
+        }
+    }
+
+    private func drawOverlay(_ r: CGRect) -> some View {
+        var all = strokes
+        if !live.isEmpty {
+            all.append(FX.Stroke(points: live, color: Palette.colors[drawColor], widthFraction: CGFloat(drawWidth)))
+        }
+        let list = all
+        return Canvas { ctx, _ in
+            for s in list {
+                let pts = s.points.map { CGPoint(x: r.minX + $0.x * r.width, y: r.minY + $0.y * r.height) }
+                guard let first = pts.first else { continue }
+                var path = Path()
+                path.move(to: first)
+                if pts.count == 1 { path.addLine(to: CGPoint(x: first.x + 0.1, y: first.y + 0.1)) }
+                for p in pts.dropFirst() { path.addLine(to: p) }
+                ctx.stroke(path, with: .color(Color(s.color)), style: StrokeStyle(lineWidth: max(1, s.widthFraction * r.width), lineCap: .round, lineJoin: .round))
+            }
+        }
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+            let x = min(max((v.location.x - r.minX) / r.width, 0), 1)
+            let y = min(max((v.location.y - r.minY) / r.height, 0), 1)
+            live.append(CGPoint(x: x, y: y))
+        }.onEnded { _ in
+            if !live.isEmpty {
+                strokes.append(FX.Stroke(points: live, color: Palette.colors[drawColor], widthFraction: CGFloat(drawWidth)))
+                live = []
+            }
+        })
+    }
+
+    // MARK: category bar
+
+    private var categoryBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(EditorCategory.all) { c in
+                    Button { select(c.id) } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: c.icon).font(.system(size: 19, weight: .medium))
+                            Text(c.title).font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundColor(category == c.id ? Theme.accent2 : Theme.sub)
+                        .frame(width: 66, height: 52)
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+        }
+        .background(Color(red: 0.05, green: 0.05, blue: 0.075))
+        .disabled(busy || current == nil)
+    }
+
+    // MARK: panels
+
+    @ViewBuilder
+    private var panel: some View {
+        switch category {
+        case "adjust": adjustPanel
+        case "filters": filtersPanel
+        case "crop": cropPanel
+        case "background": backgroundPanel
+        case "text": textPanel
+        case "draw": drawPanel
+        case "frame": framePanel
+        default: aiPanel
+        }
+    }
+
+    private var aiPanel: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                ForEach(AITool.all) { tool in
+                    Button { tapAI(tool) } label: {
+                        ToolTile(icon: tool.icon, title: tool.title, price: tool.price, highlighted: true, compact: true)
+                            .frame(width: 92)
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+            .padding(.horizontal, 8)
+        }
+    }
+
+    private var adjustBinding: Binding<Double> {
+        let key = AdjustParam.all[adjustIndex].key
+        return Binding<Double>(get: {
+            adjust[keyPath: key]
+        }, set: { v in
+            adjust[keyPath: key] = v
+            schedulePreview()
+        })
+    }
+
+    private var adjustPanel: some View {
+        VStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(AdjustParam.all) { p in
+                        Button { adjustIndex = p.id } label: {
+                            Chip(title: p.title, selected: adjustIndex == p.id)
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+            }
+            Slider(value: adjustBinding, in: AdjustParam.all[adjustIndex].range)
+                .tint(Theme.accent2)
+                .padding(.horizontal, 18)
+                .environment(\.layoutDirection, .leftToRight)
+            HStack(spacing: 10) {
+                pill("تلقائي", "wand.and.rays") {
+                    resetAdjust()
+                    runLocal("تحسين تلقائي…") { FX.autoEnhanced($0) }
+                }
+                pill("إعادة", "arrow.counterclockwise") { resetAdjust() }
+                Spacer()
+                applyButton("تطبيق", enabled: !adjust.isNeutral) { applyAdjust() }
+            }
+            .padding(.horizontal, 14)
+        }
+    }
+
+    private func applyButton(_ title: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.white)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 9)
+                .background(Theme.gradient)
+                .clipShape(Capsule())
+        }
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.4)
+    }
+
+    private var filtersPanel: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(FX.presets) { p in
+                    Button { runLocal("فلتر…") { FX.filtered($0, preset: p.id) } } label: {
+                        VStack(spacing: 6) {
+                            ZStack {
+                                Theme.card2
+                                if let t = filterThumbs[p.id] {
+                                    Image(uiImage: t).resizable().scaledToFill()
+                                }
+                            }
+                            .frame(width: 68, height: 68)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            Text(p.title).font(.system(size: 11)).foregroundColor(.white)
+                        }
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+    }
+
+    private var cropPanel: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                pill("تدوير", "rotate.right") { runLocal("تدوير…") { FX.rotated($0) } }
+                pill("قلب", "arrow.left.arrow.right") { runLocal("قلب…") { FX.mirrored($0) } }
+                cropPill("1:1", 1)
+                cropPill("4:5", 4.0 / 5.0)
+                cropPill("3:4", 3.0 / 4.0)
+                cropPill("9:16", 9.0 / 16.0)
+                cropPill("16:9", 16.0 / 9.0)
+                cropPill("4:3", 4.0 / 3.0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+        }
+    }
+
+    private var backgroundPanel: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                pill("إزالة", "scissors") { runLocalThrowing("إزالة الخلفية…") { try FX.cutout($0) } }
+                pill("تمويه الخلفية", "camera.aperture") { runLocalThrowing("تمويه الخلفية…") { try FX.blurredBackground($0) } }
+                ForEach(0..<Palette.colors.count, id: \.self) { i in
+                    Button { colorBackground(Palette.colors[i]) } label: {
+                        Circle()
+                            .fill(Color(Palette.colors[i]))
+                            .frame(width: 34, height: 34)
+                            .overlay(Circle().stroke(Color.white.opacity(0.4), lineWidth: 1))
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+        }
+    }
+
+    private func colorBackground(_ color: UIColor) {
+        runLocalThrowing("تغيير الخلفية…") { img in
+            if FX.hasAlpha(img) { return FX.onColor(img, color: color) }
+            let cut = try FX.cutout(img)
+            return FX.onColor(cut, color: color)
+        }
+    }
+
+    private var textPanel: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                TextField("اكتب النص", text: $textValue, axis: .vertical)
+                    .lineLimit(1...3)
+                    .focused($textFocused)
+                    .padding(10)
+                    .background(Theme.card2)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .foregroundColor(.white)
+                Button { textBold.toggle() } label: {
+                    Image(systemName: "bold")
+                        .foregroundColor(.white)
+                        .frame(width: 40, height: 40)
+                        .background(textBold ? Theme.accent : Theme.card2)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+            .padding(.horizontal, 12)
+            colorRow($textColor)
+            HStack(spacing: 10) {
+                Image(systemName: "textformat.size").foregroundColor(Theme.sub)
+                Slider(value: $textSize, in: 0.03...0.3)
+                    .tint(Theme.accent2)
+                    .environment(\.layoutDirection, .leftToRight)
+                applyButton("تثبيت", enabled: !textValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                    textFocused = false
+                    burnText()
+                }
+            }
+            .padding(.horizontal, 14)
+            Text("اسحب على الصورة لتحريك النص")
+                .font(.system(size: 11))
+                .foregroundColor(Theme.sub)
+        }
+    }
+
+    private var drawPanel: some View {
+        VStack(spacing: 8) {
+            colorRow($drawColor)
+            HStack(spacing: 10) {
+                Image(systemName: "scribble").foregroundColor(Theme.sub)
+                Slider(value: $drawWidth, in: 0.003...0.05)
+                    .tint(Theme.accent2)
+                    .environment(\.layoutDirection, .leftToRight)
+                pill("تراجع", "arrow.uturn.backward") {
+                    if !strokes.isEmpty { strokes.removeLast() }
+                }
+                applyButton("تثبيت", enabled: !strokes.isEmpty) { burnStrokes() }
+            }
+            .padding(.horizontal, 14)
+        }
+    }
+
+    private var framePanel: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                pill("حالة واتساب 9:16", "bubble.left.and.bubble.right.fill") { runLocal("تجهيز…") { FX.fitted($0, ratio: 9.0 / 16.0) } }
+                pill("مربع 1:1", "square") { runLocal("تجهيز…") { FX.fitted($0, ratio: 1) } }
+                pill("4:5", "rectangle.portrait") { runLocal("تجهيز…") { FX.fitted($0, ratio: 4.0 / 5.0) } }
+                pill("إطار أبيض", "square.dashed") { runLocal("إطار…") { FX.bordered($0, color: .white, fraction: 0.03) } }
+                pill("أبيض عريض", "square.dashed") { runLocal("إطار…") { FX.bordered($0, color: .white, fraction: 0.07) } }
+                pill("إطار أسود", "square.dashed.inset.filled") { runLocal("إطار…") { FX.bordered($0, color: .black, fraction: 0.03) } }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+        }
+    }
+
+    private func pill(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 13))
+                Text(title).font(.system(size: 13, weight: .medium))
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 9)
+            .background(Theme.card2)
+            .clipShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    private func cropPill(_ title: String, _ ratio: CGFloat) -> some View {
+        pill(title, "crop") { runLocal("قص…") { FX.cropped($0, ratio: ratio) } }
+    }
+
+    private func colorRow(_ selection: Binding<Int>) -> some View {
+        HStack(spacing: 10) {
+            ForEach(0..<Palette.colors.count, id: \.self) { i in
+                Button { selection.wrappedValue = i } label: {
+                    Circle()
+                        .fill(Color(Palette.colors[i]))
+                        .frame(width: 28, height: 28)
+                        .overlay(Circle().stroke(selection.wrappedValue == i ? Theme.accent2 : Color.white.opacity(0.35), lineWidth: selection.wrappedValue == i ? 3 : 1))
+                }
+            }
+        }
+    }
+
+    // MARK: loading / state
+
+    private func loadImage() async {
+        if current != nil { return }
+        var img: UIImage?
+        if let i = request.image {
+            img = await Task.detached(priority: .userInitiated) { FX.resized(i, maxSide: 4096) }.value
+        } else if let a = request.asset {
+            img = await PhotoLib.loadFull(a)
+        }
+        guard let ready = img else {
+            fail("تعذّر تحميل الصورة. إذا كانت في iCloud تأكد من الإنترنت.")
+            return
+        }
+        original = ready
+        current = ready
+        if started { return }
+        started = true
+        let start = request.start
+        if start.hasPrefix("panel:") {
+            var id = String(start.dropFirst(6))
+            if id == "status" { id = "frame" }
+            select(id)
+        } else if start.hasPrefix("ai:"), let tool = AITool.find(String(start.dropFirst(3))) {
+            tapAI(tool)
+        }
+    }
+
+    private func push(_ img: UIImage) {
+        if let c = current {
+            history.append(c)
+            if history.count > 6 { history.removeFirst() }
+        }
+        current = img
+        preview = nil
+        unsaved = true
+        refreshDerived()
+    }
+
+    private func undo() {
+        guard let last = history.popLast() else { return }
+        current = last
+        preview = nil
+        note = ""
+        refreshDerived()
+    }
+
+    private func select(_ id: String) {
+        if category == id { return }
+        category = id
+        preview = nil
+        adjust = FX.Adjust()
+        strokes = []
+        live = []
+        textFocused = false
+        refreshDerived()
+    }
+
+    private func refreshDerived() {
+        guard let c = current else { return }
+        if category == "adjust" {
+            previewBase = nil
+            Task {
+                let b = await Task.detached(priority: .userInitiated) { FX.resized(c, maxSide: 1200) }.value
+                previewBase = b
+            }
+        }
+        if category == "filters" {
+            filterThumbs = [:]
+            Task {
+                let thumbs: [String: UIImage] = await Task.detached(priority: .userInitiated) {
+                    let small = FX.resized(c, maxSide: 180)
+                    var out: [String: UIImage] = [:]
+                    for p in FX.presets { out[p.id] = FX.filtered(small, preset: p.id) }
+                    return out
+                }.value
+                filterThumbs = thumbs
+            }
+        }
+    }
+
+    // MARK: adjust
+
+    private func schedulePreview() {
+        guard let base = previewBase else { return }
+        previewGen += 1
+        let gen = previewGen
+        let a = adjust
+        Task {
+            let out = await Task.detached(priority: .userInitiated) { FX.adjusted(base, a) }.value
+            if gen == previewGen && category == "adjust" {
+                preview = a.isNeutral ? nil : out
+            }
+        }
+    }
+
+    private func resetAdjust() {
+        adjust = FX.Adjust()
+        previewGen += 1
+        preview = nil
+    }
+
+    private func applyAdjust() {
+        let a = adjust
+        resetAdjust()
+        runLocal("تطبيق…") { FX.adjusted($0, a) }
+    }
+
+    // MARK: text / draw
+
+    private func burnText() {
+        let text = textValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return }
+        let pos = textPos
+        let size = CGFloat(textSize)
+        let color = Palette.colors[textColor]
+        let bold = textBold
+        textValue = ""
+        runLocal("إضافة النص…") { FX.withText($0, text: text, center: pos, fontFraction: size, color: color, bold: bold, shadow: true) }
+    }
+
+    private func burnStrokes() {
+        let s = strokes
+        if s.isEmpty { return }
+        strokes = []
+        runLocal("تثبيت الرسم…") { FX.withStrokes($0, strokes: s) }
+    }
+
+    // MARK: local ops
+
+    private func runLocal(_ text: String, _ op: @escaping (UIImage) -> UIImage) {
+        runLocalThrowing(text) { op($0) }
+    }
+
+    private func runLocalThrowing(_ text: String, _ op: @escaping (UIImage) throws -> UIImage) {
+        guard let c = current, !busy else { return }
+        busy = true
+        busyText = text
+        note = ""
+        Task {
+            let result: Result<UIImage, Error> = await Task.detached(priority: .userInitiated) {
+                do { return .success(try op(c)) } catch { return .failure(error) }
+            }.value
+            busy = false
+            switch result {
+            case .success(let img): push(img)
+            case .failure(let e): fail(e.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: AI
+
+    private func tapAI(_ tool: AITool) {
+        if busy || current == nil { return }
+        if KeyStore.load().isEmpty {
+            fail("أضف كود Picsart أولاً: الإعدادات ← كود Picsart.")
+            return
+        }
+        if tool.needsPrompt {
+            promptTool = tool
+        } else {
+            runAI(tool, model: tool.models[0], prompt: nil, second: nil)
+        }
+    }
+
+    private func runAI(_ tool: AITool, model: AIModel, prompt: String?, second: UIImage?) {
+        guard let c = current, !busy else { return }
+        busy = true
+        busyText = "تجهيز…"
+        note = ""
+        var images = [c]
+        if let s = second { images.append(s) }
+        let list = images
+        Task {
+            let progress: (String) -> Void = { text in
+                DispatchQueue.main.async { busyText = text }
+            }
+            do {
+                let result = try await callAI(tool, model: model, prompt: prompt, images: list, progress: progress)
+                let cost = result.credits ?? 0
+                busy = false
+                push(result.image)
+                unsaved = false
+                Works.shared.addSpend(cost)
+                Works.shared.add(image: result.image, title: tool.title, cost: cost)
+                note = "تم ✓  التكلفة: " + money(cost)
+            } catch {
+                busy = false
+                fail(error.localizedDescription)
+            }
+        }
+    }
+
+    private func callAI(_ tool: AITool, model: AIModel, prompt: String?, images: [UIImage], progress: @escaping (String) -> Void) async throws -> AIResult {
+        do {
+            return try await PicsartClient.shared.run(model: model, images: images, prompt: prompt, progress: progress)
+        } catch {
+            if tool.id == "bg", let p = prompt {
+                let alt = "Replace the background with: " + p + ". Keep the main subject exactly unchanged."
+                return try await PicsartClient.shared.run(model: .changeBGAlt, images: images, prompt: alt, progress: progress)
+            }
+            throw error
+        }
+    }
+
+    // MARK: save / share
+
+    private func save() {
+        guard let c = current, !busy else { return }
+        busy = true
+        busyText = "حفظ…"
+        Task {
+            let ok = await PhotoSaver.save(c)
+            busy = false
+            if ok {
+                if unsaved {
+                    Works.shared.add(image: c, title: "تعديل", cost: 0)
+                    unsaved = false
+                }
+                note = "تم الحفظ في الصور ✓ (الأصلية لم تتغيّر)"
+            } else {
+                fail("تعذّر الحفظ في الصور.")
+            }
+        }
+    }
+
+    private func shareImage() {
+        guard let c = current, !busy else { return }
+        busy = true
+        busyText = "تجهيز…"
+        Task {
+            let url: URL? = await Task.detached(priority: .userInitiated) {
+                guard let e = FX.encoded(c) else { return nil }
+                let u = FileManager.default.temporaryDirectory.appendingPathComponent("PhotoDoor-\(Int(Date().timeIntervalSince1970)).\(e.ext)")
+                do { try e.data.write(to: u) } catch { return nil }
+                return u
+            }.value
+            busy = false
+            if let u = url { share = ShareItem(url: u) } else { fail("تعذّر تجهيز الصورة.") }
+        }
+    }
+
+    private func fail(_ text: String) {
+        errorText = text
+        showError = true
+    }
+}

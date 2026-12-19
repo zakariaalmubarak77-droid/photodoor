@@ -56,13 +56,26 @@ struct AIResult {
 struct AIModel: Identifiable, Hashable {
     let id: String
     let title: String
-    static let enhance = AIModel(id: "picsart-enhance", title: "تحسين الجودة")
-    static let removeBG = AIModel(id: "picsart-sod-v8-2", title: "إزالة الخلفية")
-    static let changeBG = AIModel(id: "picsart-change-bg", title: "خلفية بالكتابة")
-    static let editPicsart = AIModel(id: "picsart-qwen-image-edit", title: "Picsart Edit")
-    static let editGrok = AIModel(id: "grok-imagine-image-2.0", title: "Grok Imagine 2.0")
-    static let editBanana = AIModel(id: "gemini-nano-banana-3", title: "Nano Banana 3")
-    static let editors: [AIModel] = [.editPicsart, .editGrok, .editBanana]
+    let price: String
+    var extra: [String: String] = [:]
+
+    static let removeBG = AIModel(id: "picsart-sod-v8-2", title: "Picsart", price: "$0.001")
+    static let enhance = AIModel(id: "picsart-enhance", title: "Picsart", price: "$0.044")
+    static let upscale = AIModel(id: "gemini-nano-banana-3", title: "Nano Banana 3", price: "$0.13", extra: ["task": "upscale", "resolution": "4K"])
+    static let makeup = AIModel(id: "picsart-qwen-makeup", title: "Picsart", price: "$0.011")
+    static let changeBG = AIModel(id: "picsart-change-bg", title: "Picsart", price: "؟")
+    static let changeBGAlt = AIModel(id: "picsart-qwen-image-edit", title: "Picsart Edit", price: "$0.01")
+
+    static let editPicsart = AIModel(id: "picsart-qwen-image-edit", title: "Picsart Edit", price: "$0.01")
+    static let editBanana = AIModel(id: "gemini-nano-banana-3", title: "Nano Banana 3", price: "$0.04")
+    static let editGrok = AIModel(id: "grok-imagine-image-2.0", title: "Grok Imagine 2.0", price: "$0.07")
+    static let editors: [AIModel] = [.editPicsart, .editBanana, .editGrok]
+
+    static let genKlein = AIModel(id: "picsart-flux-2-klein", title: "Flux 2 Klein", price: "$0.015")
+    static let genSana = AIModel(id: "picsart-sana-sprint-v1", title: "Sana Sprint (سريع)", price: "$0.0002")
+    static let genBanana = AIModel(id: "gemini-nano-banana-3", title: "Nano Banana 3", price: "$0.04")
+    static let genGrok = AIModel(id: "grok-imagine-image-2.0", title: "Grok Imagine 2.0", price: "$0.04")
+    static let generators: [AIModel] = [.genKlein, .genBanana, .genGrok, .genSana]
 }
 
 // MARK: - Picsart API Platform client
@@ -70,55 +83,45 @@ struct AIModel: Identifiable, Hashable {
 //   POST https://api.picsart.com/workflows/v1/models/submit   -> task id
 //   GET  https://api.picsart.com/workflows/v1/models/{id}/result
 //   Authorization: Bearer <key>
+// Local photos are first sent to Picsart's own file host, which returns a link.
 
 final class PicsartClient {
     static let shared = PicsartClient()
     private let base = "https://api.picsart.com/workflows/v1/models"
     private let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = 90
-        c.timeoutIntervalForResource = 300
+        c.timeoutIntervalForRequest = 120
+        c.timeoutIntervalForResource = 400
         return URLSession(configuration: c)
     }()
 
-    func run(model: AIModel, image: UIImage, prompt: String?, progress: @escaping (String) -> Void) async throws -> AIResult {
+    /// images may be empty (text-to-image).
+    func run(model: AIModel, images: [UIImage], prompt: String?, extra: [String: String] = [:], progress: @escaping (String) -> Void) async throws -> AIResult {
         let key = KeyStore.load()
         if key.isEmpty { throw AIError("لا يوجد كود. افتح الإعدادات والصق كود Picsart.") }
 
-        progress("تجهيز الصورة…")
-        let prepared = FX.resized(image, maxSide: 2048)
-        guard let jpeg = prepared.jpegData(compressionQuality: 0.9) else {
-            throw AIError("تعذّر تجهيز الصورة.")
-        }
-
-        var trace: [String] = []
-        var sources: [String] = []
-
-        // 1) Upload the photo to Picsart's own file host and use the returned link.
-        progress("رفع الصورة إلى Picsart…")
-        do {
-            let link = try await upload(jpeg, key: key)
-            sources.append(link)
-            trace.append("الرفع: نجح")
-        } catch {
-            trace.append("الرفع: " + error.localizedDescription)
-        }
-
-        // 2) Fallback: send a smaller copy inside the request itself.
-        if let small = FX.resized(image, maxSide: 1280).jpegData(compressionQuality: 0.8) {
-            sources.append("data:image/jpeg;base64," + small.base64EncodedString())
-        }
-
-        for (i, src) in sources.enumerated() {
-            let viaLink = src.hasPrefix("http")
+        var links: [String] = []
+        for (i, image) in images.enumerated() {
+            progress(images.count > 1 ? "رفع الصورة \(i + 1) من \(images.count)…" : "رفع الصورة…")
+            let prepared = FX.resized(image, maxSide: 2048)
+            guard let jpeg = prepared.jpegData(compressionQuality: 0.9) else {
+                throw AIError("تعذّر تجهيز الصورة.")
+            }
             do {
-                return try await generate(model: model, source: src, prompt: prompt, key: key, progress: progress)
+                links.append(try await upload(jpeg, key: key))
             } catch {
-                trace.append((viaLink ? "التعديل برابط: " : "التعديل بدون رابط: ") + error.localizedDescription)
-                if i == sources.count - 1 { break }
+                throw AIError("تعذّر رفع الصورة إلى Picsart.\n" + error.localizedDescription)
             }
         }
-        throw AIError(trace.joined(separator: "\n\n"))
+
+        var inner: [String: Any] = [:]
+        if !links.isEmpty { inner["imageUrls"] = links }
+        if let p = prompt?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
+            inner["prompt"] = p
+        }
+        for (k, v) in model.extra { inner[k] = v }
+        for (k, v) in extra { inner[k] = v }
+        return try await generate(modelID: model.id, params: inner, key: key, progress: progress)
     }
 
     private func upload(_ jpeg: Data, key: String) async throws -> String {
@@ -148,12 +151,8 @@ final class PicsartClient {
         throw AIError("لا يوجد رابط في رد الرفع: " + Self.message(j))
     }
 
-    private func generate(model: AIModel, source: String, prompt: String?, key: String, progress: @escaping (String) -> Void) async throws -> AIResult {
-        var inner: [String: Any] = ["imageUrls": [source]]
-        if let p = prompt?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
-            inner["prompt"] = p
-        }
-        let body: [String: Any] = ["params": ["model": model.id, "params": inner]]
+    private func generate(modelID: String, params: [String: Any], key: String, progress: @escaping (String) -> Void) async throws -> AIResult {
+        let body: [String: Any] = ["params": ["model": modelID, "params": params]]
 
         progress("إرسال إلى Picsart…")
         var req = URLRequest(url: URL(string: base + "/submit")!)
@@ -180,8 +179,8 @@ final class PicsartClient {
                 throw AIError("رد غير مفهوم: " + Self.message(json))
             }
             tries += 1
-            if tries > 90 { throw AIError("انتهى وقت الانتظار.") }
-            progress("Picsart يعدّل الصورة… (\(tries * 2) ث)")
+            if tries > 120 { throw AIError("انتهى وقت الانتظار.") }
+            progress("الذكاء الاصطناعي يعمل… (\(tries * 2) ث)")
             try await Task.sleep(nanoseconds: 2_000_000_000)
             var poll = URLRequest(url: URL(string: base + "/" + id + "/result")!)
             poll.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
@@ -209,6 +208,7 @@ final class PicsartClient {
             switch code {
             case 401, 403: throw AIError("الكود غير مقبول (\(code)). تأكد من الكود في الإعدادات.\n" + detail)
             case 402: throw AIError("الرصيد لا يكفي (\(code)).\n" + detail)
+            case 422: throw AIError("Picsart رفض الطلب (\(code)).\n" + detail)
             case 429: throw AIError("طلبات كثيرة (\(code)). انتظر قليلاً ثم جرّب.\n" + detail)
             default: throw AIError("خطأ من Picsart (\(code)).\n" + detail)
             }

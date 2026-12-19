@@ -79,24 +79,150 @@ enum FX {
         return UIImage(cgImage: out)
     }
 
-    static func adjusted(_ img: UIImage, brightness: Double, contrast: Double, saturation: Double, warmth: Double) -> UIImage {
+    struct Adjust: Equatable {
+        var brightness = 0.0
+        var contrast = 1.0
+        var saturation = 1.0
+        var warmth = 0.0
+        var sharpness = 0.0
+        var vignette = 0.0
+        var blur = 0.0
+
+        var isNeutral: Bool { self == Adjust() }
+    }
+
+    static func adjusted(_ img: UIImage, _ a: Adjust) -> UIImage {
         let n = normalized(img)
         guard let cg = n.cgImage else { return n }
-        var ci = CIImage(cgImage: cg)
+        let base = CIImage(cgImage: cg)
+        var ci = base
+        let scale = Double(max(cg.width, cg.height)) / 1000.0
         if let f = CIFilter(name: "CIColorControls") {
             f.setValue(ci, forKey: kCIInputImageKey)
-            f.setValue(brightness, forKey: kCIInputBrightnessKey)
-            f.setValue(contrast, forKey: kCIInputContrastKey)
-            f.setValue(saturation, forKey: kCIInputSaturationKey)
+            f.setValue(a.brightness, forKey: kCIInputBrightnessKey)
+            f.setValue(a.contrast, forKey: kCIInputContrastKey)
+            f.setValue(a.saturation, forKey: kCIInputSaturationKey)
             if let o = f.outputImage { ci = o }
         }
-        if abs(warmth) > 0.001, let f = CIFilter(name: "CITemperatureAndTint") {
+        if abs(a.warmth) > 0.001, let f = CIFilter(name: "CITemperatureAndTint") {
             f.setValue(ci, forKey: kCIInputImageKey)
             f.setValue(CIVector(x: 6500, y: 0), forKey: "inputNeutral")
-            f.setValue(CIVector(x: CGFloat(6500 - warmth * 2500), y: 0), forKey: "inputTargetNeutral")
+            f.setValue(CIVector(x: CGFloat(6500 - a.warmth * 2500), y: 0), forKey: "inputTargetNeutral")
             if let o = f.outputImage { ci = o }
         }
-        return render(ci, fallback: n)
+        if a.sharpness > 0.001, let f = CIFilter(name: "CISharpenLuminance") {
+            f.setValue(ci, forKey: kCIInputImageKey)
+            f.setValue(a.sharpness * 1.5, forKey: kCIInputSharpnessKey)
+            if let o = f.outputImage { ci = o }
+        }
+        if a.blur > 0.001, let f = CIFilter(name: "CIGaussianBlur") {
+            f.setValue(ci.clampedToExtent(), forKey: kCIInputImageKey)
+            f.setValue(a.blur * 12 * scale, forKey: kCIInputRadiusKey)
+            if let o = f.outputImage { ci = o.cropped(to: base.extent) }
+        }
+        if a.vignette > 0.001, let f = CIFilter(name: "CIVignette") {
+            f.setValue(ci, forKey: kCIInputImageKey)
+            f.setValue(a.vignette * 2.0, forKey: kCIInputIntensityKey)
+            f.setValue(2.0, forKey: kCIInputRadiusKey)
+            if let o = f.outputImage { ci = o }
+        }
+        return render(ci.cropped(to: base.extent), fallback: n)
+    }
+
+    /// Keeps the subject sharp and blurs everything behind it.
+    static func blurredBackground(_ img: UIImage) throws -> UIImage {
+        let n = resized(img, maxSide: 4096)
+        let cut = try cutout(n)
+        var a = Adjust()
+        a.blur = 1.0
+        let back = adjusted(n, a)
+        return draw(size: n.size, opaque: true) { _ in
+            back.draw(in: CGRect(origin: .zero, size: n.size))
+            cut.draw(in: CGRect(origin: .zero, size: n.size))
+        }
+    }
+
+    static func bordered(_ img: UIImage, color: UIColor, fraction: CGFloat) -> UIImage {
+        let n = normalized(img)
+        let pad = (max(n.size.width, n.size.height) * fraction).rounded()
+        let size = CGSize(width: n.size.width + pad * 2, height: n.size.height + pad * 2)
+        return draw(size: size, opaque: true) { c in
+            color.setFill()
+            c.fill(CGRect(origin: .zero, size: size))
+            n.draw(in: CGRect(x: pad, y: pad, width: n.size.width, height: n.size.height))
+        }
+    }
+
+    /// Fits the whole photo into a ratio canvas over a blurred copy of itself.
+    static func fitted(_ img: UIImage, ratio: CGFloat) -> UIImage {
+        let n = normalized(img)
+        let w = n.size.width, h = n.size.height
+        var cw = w, ch = w / ratio
+        if ch < h { ch = h; cw = h * ratio }
+        let size = CGSize(width: cw.rounded(), height: ch.rounded())
+        var a = Adjust()
+        a.blur = 1.5
+        a.brightness = -0.08
+        let back = adjusted(resized(n, maxSide: 900), a)
+        return draw(size: size, opaque: true) { _ in
+            let k = max(size.width / back.size.width, size.height / back.size.height)
+            let bw = back.size.width * k, bh = back.size.height * k
+            back.draw(in: CGRect(x: (size.width - bw) / 2, y: (size.height - bh) / 2, width: bw, height: bh))
+            n.draw(in: CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h))
+        }
+    }
+
+    /// center: 0...1 in image space. fontFraction: font size / image width.
+    static func withText(_ img: UIImage, text: String, center: CGPoint, fontFraction: CGFloat, color: UIColor, bold: Bool, shadow: Bool) -> UIImage {
+        let n = normalized(img)
+        let fontSize = max(8, n.size.width * fontFraction)
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: fontSize, weight: bold ? .heavy : .regular),
+            .foregroundColor: color,
+            .paragraphStyle: style
+        ]
+        if shadow {
+            let sh = NSShadow()
+            sh.shadowColor = UIColor.black.withAlphaComponent(0.6)
+            sh.shadowBlurRadius = fontSize * 0.12
+            sh.shadowOffset = CGSize(width: 0, height: fontSize * 0.04)
+            attrs[.shadow] = sh
+        }
+        let str = NSAttributedString(string: text, attributes: attrs)
+        let box = str.boundingRect(with: CGSize(width: n.size.width * 0.96, height: n.size.height), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        let rect = CGRect(x: center.x * n.size.width - box.width / 2, y: center.y * n.size.height - box.height / 2, width: box.width, height: box.height)
+        return draw(size: n.size, opaque: !hasAlpha(n)) { _ in
+            n.draw(in: CGRect(origin: .zero, size: n.size))
+            str.draw(with: rect, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        }
+    }
+
+    struct Stroke {
+        var points: [CGPoint]
+        var color: UIColor
+        var widthFraction: CGFloat
+    }
+
+    /// Stroke points are 0...1 in image space.
+    static func withStrokes(_ img: UIImage, strokes: [Stroke]) -> UIImage {
+        let n = normalized(img)
+        return draw(size: n.size, opaque: !hasAlpha(n)) { c in
+            n.draw(in: CGRect(origin: .zero, size: n.size))
+            c.setLineCap(.round)
+            c.setLineJoin(.round)
+            for s in strokes where !s.points.isEmpty {
+                c.setStrokeColor(s.color.cgColor)
+                c.setLineWidth(max(1, s.widthFraction * n.size.width))
+                let pts = s.points.map { CGPoint(x: $0.x * n.size.width, y: $0.y * n.size.height) }
+                c.beginPath()
+                c.move(to: pts[0])
+                if pts.count == 1 { c.addLine(to: CGPoint(x: pts[0].x + 0.1, y: pts[0].y + 0.1)) }
+                for p in pts.dropFirst() { c.addLine(to: p) }
+                c.strokePath()
+            }
+        }
     }
 
     static func autoEnhanced(_ img: UIImage) -> UIImage {

@@ -31,12 +31,35 @@ jobs:
           path: |
             PhotoDoor.ipa
             build.log
+      - name: Simulator screenshots
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          set -x
+          xcodebuild -project PhotoDoor.xcodeproj -scheme PhotoDoor -configuration Debug -sdk iphonesimulator -derivedDataPath simbuild CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error|BUILD" || true
+          APP=simbuild/Build/Products/Debug-iphonesimulator/PhotoDoor.app
+          test -d "$APP"
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; c=[x for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']]; pro=[x for x in c if 'Pro Max' in x['name']] or c; print(pro[-1]['udid'])")
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl privacy "$UDID" grant photos com.zakaria.photodoor
+          xcrun simctl privacy "$UDID" grant photos-add com.zakaria.photodoor || true
+          mkdir shots
+          for s in home library albums works settings generate editor-ai editor-adjust editor-filters editor-crop editor-background editor-text editor-draw editor-frame; do
+            xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
+            xcrun simctl launch "$UDID" com.zakaria.photodoor -shot $s
+            sleep 8
+            xcrun simctl io "$UDID" screenshot shots/$s.png
+          done
+          sips -Z 1100 shots/*.png >/dev/null
+          ls -la shots
       - name: Publish IPA to dist branch
         run: |
-          mkdir dist && cp PhotoDoor.ipa dist/ && cd dist
+          mkdir dist && cp PhotoDoor.ipa dist/ && (cp -R shots dist/ 2>/dev/null || true) && cd dist
           git init -q -b dist
           git config user.name "build"
           git config user.email "build@users.noreply.github.com"
-          git add PhotoDoor.ipa
+          git add -A
           git commit -qm "build ${GITHUB_SHA::7}"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" dist

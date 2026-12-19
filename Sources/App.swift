@@ -76,18 +76,119 @@ final class Model: ObservableObject {
     }
 }
 
+// MARK: - Navigation state
+
+struct EditorRequest: Identifiable {
+    let id = UUID()
+    var asset: PHAsset?
+    var image: UIImage?
+    var start: String = ""
+}
+
+final class AppState: ObservableObject {
+    @Published var tab = 0
+    @Published var editor: EditorRequest?
+    @Published var showGenerate = false
+
+    func edit(asset: PHAsset, start: String = "") {
+        editor = EditorRequest(asset: asset, image: nil, start: start)
+    }
+
+    func edit(image: UIImage, start: String = "") {
+        editor = EditorRequest(asset: nil, image: image, start: start)
+    }
+}
+
+enum Shot {
+    /// Used only for automated screenshots on the simulator: `-shot <name>`.
+    static let name: String = {
+        let a = ProcessInfo.processInfo.arguments
+        if let i = a.firstIndex(of: "-shot"), i + 1 < a.count { return a[i + 1] }
+        return ""
+    }()
+    static var active: Bool { !name.isEmpty }
+}
+
 struct RootView: View {
     @StateObject private var model = Model()
+    @StateObject private var app = AppState()
     @Environment(\.scenePhase) private var phase
 
+    init() {
+        let tab = UITabBarAppearance()
+        tab.configureWithOpaqueBackground()
+        tab.backgroundColor = UIColor(red: 0.05, green: 0.05, blue: 0.075, alpha: 1)
+        UITabBar.appearance().standardAppearance = tab
+        UITabBar.appearance().scrollEdgeAppearance = tab
+        let nav = UINavigationBarAppearance()
+        nav.configureWithOpaqueBackground()
+        nav.backgroundColor = UIColor(red: 0.035, green: 0.035, blue: 0.055, alpha: 1)
+        nav.titleTextAttributes = [.foregroundColor: UIColor.white]
+        nav.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
+        nav.shadowColor = .clear
+        UINavigationBar.appearance().standardAppearance = nav
+        UINavigationBar.appearance().scrollEdgeAppearance = nav
+        UINavigationBar.appearance().compactAppearance = nav
+    }
+
     var body: some View {
-        LibraryView()
-        .environmentObject(model)
+        TabView(selection: $app.tab) {
+            HomeScreen()
+                .tabItem { Label("الرئيسية", systemImage: "house.fill") }
+                .tag(0)
+            LibraryScreen()
+                .tabItem { Label("الصور", systemImage: "photo.on.rectangle") }
+                .tag(1)
+            WorksScreen()
+                .tabItem { Label("أعمالي", systemImage: "square.stack.3d.up.fill") }
+                .tag(2)
+            SettingsScreen()
+                .tabItem { Label("الإعدادات", systemImage: "gearshape.fill") }
+                .tag(3)
+        }
+        .tint(Theme.accent2)
+        .environmentObject(app)
         .environment(\.layoutDirection, .rightToLeft)
         .preferredColorScheme(.dark)
-        .onAppear { model.boot() }
+        .fullScreenCover(item: $app.editor) { req in
+            EditorView(request: req)
+                .environmentObject(app)
+                .environment(\.layoutDirection, .rightToLeft)
+        }
+        .sheet(isPresented: $app.showGenerate) {
+            GenerateScreen()
+                .environmentObject(app)
+                .environment(\.layoutDirection, .rightToLeft)
+        }
+        .onAppear {
+            PhotoLib.shared.request()
+            if Shot.active {
+                runShot()
+            } else {
+                model.boot()
+            }
+        }
         .onChange(of: phase) { newPhase in
-            if newPhase == .active { model.boot() }
+            if newPhase == .active && !Shot.active { model.boot() }
+        }
+    }
+
+    private func runShot() {
+        let name = Shot.name
+        if name == "library" { app.tab = 1 }
+        if name == "albums" { app.tab = 1 }
+        if name == "works" { app.tab = 2 }
+        if name == "settings" { app.tab = 3 }
+        if name == "generate" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { app.showGenerate = true }
+        }
+        if name.hasPrefix("editor") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                if let a = PhotoLib.shared.fetch(nil).firstObject {
+                    let start = name.replacingOccurrences(of: "editor-", with: "panel:")
+                    app.edit(asset: a, start: start)
+                }
+            }
         }
     }
 }
