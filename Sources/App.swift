@@ -10,22 +10,28 @@ struct PhotoDoorApp: App {
 }
 
 func localIP() -> String {
-    var result = ""
+    var candidates: [(String, String)] = []
     var ifaddr: UnsafeMutablePointer<ifaddrs>?
     guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return "" }
     var ptr: UnsafeMutablePointer<ifaddrs>? = first
     while let cur = ptr {
         let ifa = cur.pointee
-        if let sa = ifa.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET), String(cString: ifa.ifa_name) == "en0" {
-            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            if getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
-                result = String(cString: host)
-            }
-        }
         ptr = ifa.ifa_next
+        guard let sa = ifa.ifa_addr else { continue }
+        if Int32(sa.pointee.sa_family) != AF_INET { continue }
+        let name = String(cString: ifa.ifa_name)
+        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        let len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        if getnameinfo(sa, len, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) != 0 { continue }
+        let ip = String(cString: host)
+        if ip.hasPrefix("127.") || ip.hasPrefix("169.254.") || ip.isEmpty { continue }
+        candidates.append((name, ip))
     }
     freeifaddrs(first)
-    return result
+    if let wifi = candidates.first(where: { $0.0 == "en0" }) { return wifi.1 }
+    if let en = candidates.first(where: { $0.0.hasPrefix("en") }) { return en.1 }
+    if let lan = candidates.first(where: { $0.1.hasPrefix("192.168.") || $0.1.hasPrefix("10.") || $0.1.hasPrefix("172.") }) { return lan.1 }
+    return ""
 }
 
 final class Model: ObservableObject {
