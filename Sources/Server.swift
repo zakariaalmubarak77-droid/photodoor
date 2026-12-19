@@ -1,0 +1,424 @@
+import Foundation
+import Network
+import Photos
+import UIKit
+
+final class PhotoServer {
+    static let shared = PhotoServer()
+    let port: UInt16 = 8080
+    var onRequest: (() -> Void)?
+
+    private var listener: NWListener?
+    private let queue = DispatchQueue(label: "photodoor.server", attributes: .concurrent)
+    private let lock = NSLock()
+    private var fetchCache: [String: PHFetchResult<PHAsset>] = [:]
+    private var pending: [String: [(Bool) -> Void]] = [:]
+
+    let pin: String = {
+        let d = UserDefaults.standard
+        if let p = d.string(forKey: "pin"), p.count == 6 { return p }
+        let p = String(format: "%06d", Int.random(in: 0...999999))
+        d.set(p, forKey: "pin")
+        return p
+    }()
+
+    private lazy var cacheDir: URL = {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pdcache", isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }()
+
+    // MARK: lifecycle
+
+    func start() {
+        lock.lock()
+        let running = listener != nil
+        lock.unlock()
+        if running { return }
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else { return }
+        do {
+            let params = NWParameters.tcp
+            params.allowLocalEndpointReuse = true
+            let l = try NWListener(using: params, on: nwPort)
+            l.service = NWListener.Service(name: "PhotoDoor", type: "_http._tcp")
+            l.newConnectionHandler = { [weak self] conn in
+                guard let self = self else { conn.cancel(); return }
+                conn.start(queue: self.queue)
+                self.read(conn, Data())
+            }
+            l.stateUpdateHandler = { [weak self] state in
+                switch state {
+                case .failed, .cancelled:
+                    guard let self = self else { return }
+                    self.lock.lock()
+                    self.listener = nil
+                    self.lock.unlock()
+                default:
+                    break
+                }
+            }
+            lock.lock()
+            listener = l
+            lock.unlock()
+            l.start(queue: queue)
+        } catch {
+            lock.lock()
+            listener = nil
+            lock.unlock()
+        }
+    }
+
+    // MARK: request reading
+
+    private func read(_ c: NWConnection, _ buffer: Data) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
+            guard let self = self else { c.cancel(); return }
+            var buf = buffer
+            if let d = data { buf.append(d) }
+            if let r = buf.range(of: Data("\r\n\r\n".utf8)) {
+                let head = String(decoding: buf.subdata(in: buf.startIndex..<r.lowerBound), as: UTF8.self)
+                self.handle(c, head)
+            } else if isComplete || error != nil || buf.count > 65536 {
+                c.cancel()
+            } else {
+                self.read(c, buf)
+            }
+        }
+    }
+
+    private func handle(_ c: NWConnection, _ head: String) {
+        let lines = head.components(separatedBy: "\r\n")
+        let first = (lines.first ?? "").components(separatedBy: " ")
+        guard first.count >= 2, first[0] == "GET" else {
+            sendText(c, status: "405 Method Not Allowed", text: "GET only")
+            return
+        }
+        var headers: [String: String] = [:]
+        for line in lines.dropFirst() {
+            if let idx = line.firstIndex(of: ":") {
+                let k = line[line.startIndex..<idx].lowercased()
+                let v = line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)
+                headers[k] = v
+            }
+        }
+        let target = first[1]
+        var path = target
+        var query: [String: String] = [:]
+        if let q = target.firstIndex(of: "?") {
+            path = String(target[target.startIndex..<q])
+            let qs = String(target[target.index(after: q)...])
+            for pair in qs.components(separatedBy: "&") {
+                let kv = pair.components(separatedBy: "=")
+                if kv.count == 2 {
+                    query[kv[0]] = kv[1].removingPercentEncoding ?? kv[1]
+                }
+            }
+        }
+        onRequest?()
+
+        let cookie = headers["cookie"] ?? ""
+        let authed = cookie.contains("pd=\(pin)")
+        if !authed {
+            if path == "/" {
+                send(c, type: "text/html; charset=utf-8", body: Data(Web.login.utf8))
+            } else {
+                sendText(c, status: "403 Forbidden", text: "forbidden")
+            }
+            return
+        }
+
+        switch path {
+        case "/":
+            send(c, type: "text/html; charset=utf-8", body: Data(Web.gallery.utf8))
+        case "/api/list":
+            list(c, query)
+        case "/thumb":
+            image(c, query, size: 320, fill: true, quality: 0.7)
+        case "/view":
+            image(c, query, size: 2400, fill: false, quality: 0.88)
+        case "/full":
+            full(c, query, range: headers["range"])
+        default:
+            sendText(c, status: "404 Not Found", text: "not found")
+        }
+    }
+
+    // MARK: responses
+
+    private func send(_ c: NWConnection, status: String = "200 OK", type: String, body: Data, extra: [String] = []) {
+        var h = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
+        for e in extra { h += e + "\r\n" }
+        h += "\r\n"
+        var out = Data(h.utf8)
+        out.append(body)
+        c.send(content: out, completion: .contentProcessed { _ in c.cancel() })
+    }
+
+    private func sendText(_ c: NWConnection, status: String, text: String) {
+        send(c, status: status, type: "text/plain; charset=utf-8", body: Data(text.utf8))
+    }
+
+    // MARK: library
+
+    private func fetch(_ kind: String, refresh: Bool) -> PHFetchResult<PHAsset> {
+        lock.lock()
+        let cached = fetchCache[kind]
+        lock.unlock()
+        if let cached = cached, !refresh { return cached }
+        let o = PHFetchOptions()
+        o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        let result: PHFetchResult<PHAsset>
+        if kind == "i" {
+            result = PHAsset.fetchAssets(with: .image, options: o)
+        } else if kind == "v" {
+            result = PHAsset.fetchAssets(with: .video, options: o)
+        } else {
+            result = PHAsset.fetchAssets(with: o)
+        }
+        lock.lock()
+        fetchCache[kind] = result
+        lock.unlock()
+        return result
+    }
+
+    private func asset(_ query: [String: String]) -> PHAsset? {
+        guard let id = query["id"], !id.isEmpty else { return nil }
+        return PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
+    }
+
+    private func list(_ c: NWConnection, _ query: [String: String]) {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited else {
+            sendText(c, status: "503 Service Unavailable", text: "no photo permission")
+            return
+        }
+        let kind = query["kind"] ?? "a"
+        let offset = max(0, Int(query["offset"] ?? "0") ?? 0)
+        let limit = min(500, max(1, Int(query["limit"] ?? "200") ?? 200))
+        let result = fetch(kind, refresh: offset == 0)
+        var items: [[String: Any]] = []
+        let end = min(result.count, offset + limit)
+        if offset < end {
+            for i in offset..<end {
+                let a = result.object(at: i)
+                var item: [String: Any] = [
+                    "id": a.localIdentifier,
+                    "t": a.mediaType == .video ? "v" : "i",
+                    "d": Int(a.creationDate?.timeIntervalSince1970 ?? 0)
+                ]
+                if a.mediaType == .video { item["s"] = Int(a.duration) }
+                items.append(item)
+            }
+        }
+        let payload: [String: Any] = ["total": result.count, "offset": offset, "items": items]
+        let data = (try? JSONSerialization.data(withJSONObject: payload, options: [])) ?? Data("{}".utf8)
+        send(c, type: "application/json; charset=utf-8", body: data, extra: ["Cache-Control: no-store"])
+    }
+
+    private func image(_ c: NWConnection, _ query: [String: String], size: CGFloat, fill: Bool, quality: CGFloat) {
+        guard let a = asset(query) else {
+            sendText(c, status: "404 Not Found", text: "no asset")
+            return
+        }
+        let opt = PHImageRequestOptions()
+        opt.deliveryMode = .highQualityFormat
+        opt.resizeMode = .fast
+        opt.isNetworkAccessAllowed = true
+        opt.isSynchronous = false
+        var answered = false
+        let answerLock = NSLock()
+        PHImageManager.default().requestImage(for: a, targetSize: CGSize(width: size, height: size), contentMode: fill ? .aspectFill : .aspectFit, options: opt) { [weak self] img, info in
+            guard let self = self else { return }
+            if let degraded = info?[PHImageResultIsDegradedKey] as? Bool, degraded { return }
+            answerLock.lock()
+            let already = answered
+            answered = true
+            answerLock.unlock()
+            if already { return }
+            self.queue.async {
+                if let img = img, let data = img.jpegData(compressionQuality: quality) {
+                    self.send(c, type: "image/jpeg", body: data, extra: ["Cache-Control: private, max-age=86400"])
+                } else {
+                    self.sendText(c, status: "404 Not Found", text: "no image")
+                }
+            }
+        }
+    }
+
+    // MARK: original files
+
+    private func full(_ c: NWConnection, _ query: [String: String], range: String?) {
+        guard let a = asset(query) else {
+            sendText(c, status: "404 Not Found", text: "no asset")
+            return
+        }
+        let resources = PHAssetResource.assetResources(for: a)
+        let wanted: PHAssetResourceType = a.mediaType == .video ? .video : .photo
+        guard let res = resources.first(where: { $0.type == wanted }) ?? resources.first else {
+            sendText(c, status: "404 Not Found", text: "no resource")
+            return
+        }
+        let name = res.originalFilename
+        let download = query["dl"] == "1"
+        let key = a.localIdentifier.replacingOccurrences(of: "/", with: "_") + "_" + name
+        let url = cacheDir.appendingPathComponent(key)
+
+        if FileManager.default.fileExists(atPath: url.path) {
+            sendFile(c, url: url, name: name, range: range, download: download)
+            return
+        }
+
+        let waiter: (Bool) -> Void = { [weak self] ok in
+            guard let self = self else { c.cancel(); return }
+            if ok {
+                self.sendFile(c, url: url, name: name, range: range, download: download)
+            } else {
+                self.sendText(c, status: "500 Internal Server Error", text: "could not fetch original")
+            }
+        }
+        lock.lock()
+        if pending[key] != nil {
+            pending[key]?.append(waiter)
+            lock.unlock()
+            return
+        }
+        pending[key] = [waiter]
+        lock.unlock()
+
+        trimCache()
+        let tmp = cacheDir.appendingPathComponent(key + ".part")
+        try? FileManager.default.removeItem(at: tmp)
+        let opt = PHAssetResourceRequestOptions()
+        opt.isNetworkAccessAllowed = true
+        PHAssetResourceManager.default().writeData(for: res, toFile: tmp, options: opt) { [weak self] error in
+            guard let self = self else { return }
+            var ok = false
+            if error == nil {
+                try? FileManager.default.removeItem(at: url)
+                do {
+                    try FileManager.default.moveItem(at: tmp, to: url)
+                    ok = true
+                } catch {
+                    ok = false
+                }
+            }
+            self.lock.lock()
+            let waiters = self.pending[key] ?? []
+            self.pending[key] = nil
+            self.lock.unlock()
+            self.queue.async {
+                for w in waiters { w(ok) }
+            }
+        }
+    }
+
+    private func trimCache() {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: cacheDir, includingPropertiesForKeys: [.contentModificationDateKey], options: []) else { return }
+        let cutoff = Date().addingTimeInterval(-1800)
+        for f in files {
+            if f.pathExtension == "part" { continue }
+            let values = try? f.resourceValues(forKeys: [.contentModificationDateKey])
+            if let m = values?.contentModificationDate, m < cutoff {
+                try? fm.removeItem(at: f)
+            }
+        }
+    }
+
+    private func mime(_ name: String, download: Bool) -> String {
+        let ext = (name as NSString).pathExtension.lowercased()
+        switch ext {
+        case "jpg", "jpeg": return "image/jpeg"
+        case "png": return "image/png"
+        case "heic", "heif": return "image/heic"
+        case "gif": return "image/gif"
+        case "mp4", "m4v": return "video/mp4"
+        case "mov": return download ? "video/quicktime" : "video/mp4"
+        default: return "application/octet-stream"
+        }
+    }
+
+    private func sendFile(_ c: NWConnection, url: URL, name: String, range: String?, download: Bool) {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        guard let sizeNumber = attrs?[.size] as? NSNumber, let fh = try? FileHandle(forReadingFrom: url) else {
+            sendText(c, status: "500 Internal Server Error", text: "file error")
+            return
+        }
+        let size = sizeNumber.uint64Value
+        var start: UInt64 = 0
+        var end: UInt64 = size > 0 ? size - 1 : 0
+        var partial = false
+        if let r = range, r.hasPrefix("bytes="), size > 0 {
+            let spec = String(r.dropFirst(6)).components(separatedBy: ",")[0]
+            let parts = spec.components(separatedBy: "-")
+            if parts.count == 2 {
+                if let s = UInt64(parts[0]) {
+                    start = min(s, size - 1)
+                    if let e = UInt64(parts[1]) { end = min(e, size - 1) }
+                    partial = true
+                } else if let suffix = UInt64(parts[1]), suffix > 0 {
+                    start = size > suffix ? size - suffix : 0
+                    partial = true
+                }
+            }
+        }
+        if end < start { end = start }
+        let length: UInt64 = size == 0 ? 0 : end - start + 1
+        var h = "HTTP/1.1 \(partial ? "206 Partial Content" : "200 OK")\r\n"
+        h += "Content-Type: \(mime(name, download: download))\r\n"
+        h += "Content-Length: \(length)\r\n"
+        h += "Accept-Ranges: bytes\r\n"
+        if partial { h += "Content-Range: bytes \(start)-\(end)/\(size)\r\n" }
+        if download {
+            let safeName = name.replacingOccurrences(of: "\"", with: "")
+            h += "Content-Disposition: attachment; filename=\"\(safeName)\"\r\n"
+        }
+        h += "Connection: close\r\n\r\n"
+        do {
+            try fh.seek(toOffset: start)
+        } catch {
+            try? fh.close()
+            c.cancel()
+            return
+        }
+        c.send(content: Data(h.utf8), completion: .contentProcessed { [weak self] error in
+            if error != nil {
+                try? fh.close()
+                c.cancel()
+                return
+            }
+            self?.pump(c, fh, length)
+        })
+    }
+
+    private func pump(_ c: NWConnection, _ fh: FileHandle, _ remaining: UInt64) {
+        if remaining == 0 {
+            try? fh.close()
+            c.cancel()
+            return
+        }
+        let n = Int(min(remaining, 262144))
+        let data = fh.readData(ofLength: n)
+        if data.isEmpty {
+            try? fh.close()
+            c.cancel()
+            return
+        }
+        c.send(content: data, completion: .contentProcessed { [weak self] error in
+            if error != nil {
+                try? fh.close()
+                c.cancel()
+                return
+            }
+            guard let self = self else {
+                try? fh.close()
+                c.cancel()
+                return
+            }
+            self.queue.async {
+                self.pump(c, fh, remaining - UInt64(data.count))
+            }
+        })
+    }
+}

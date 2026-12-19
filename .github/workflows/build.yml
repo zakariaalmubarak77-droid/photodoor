@@ -1,0 +1,31 @@
+name: build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -project PhotoDoor.xcodeproj -scheme PhotoDoor -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error|warning: unre|BUILD|\*\*" || true
+          test -d build/Build/Products/Release-iphoneos/PhotoDoor.app
+      - name: Package IPA
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/PhotoDoor.app Payload/
+          zip -qry PhotoDoor.ipa Payload
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PhotoDoor
+          path: |
+            PhotoDoor.ipa
+            build.log

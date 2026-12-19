@@ -1,0 +1,32 @@
+name: PhotoDoor
+options:
+  bundleIdPrefix: com.zakaria
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  PhotoDoor:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: PhotoDoor
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio]
+        NSPhotoLibraryUsageDescription: "PhotoDoor shows your photos to your own computer over your home Wi-Fi."
+        NSLocalNetworkUsageDescription: "PhotoDoor lets your own computer on the same Wi-Fi browse your photos."
+        NSBonjourServices: ["_http._tcp"]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIRequiresFullScreen: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zakaria.photodoor
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+        GENERATE_INFOPLIST_FILE: "NO"
