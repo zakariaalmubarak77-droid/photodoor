@@ -1,0 +1,226 @@
+import Foundation
+import UIKit
+import Security
+
+// MARK: - API key storage (Keychain, stays on this phone only)
+
+enum KeyStore {
+    private static let service = "com.zakaria.photodoor.picsart"
+    private static let account = "apikey"
+
+    static func load() -> String {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var out: AnyObject?
+        if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+           let d = out as? Data, let s = String(data: d, encoding: .utf8) {
+            return s
+        }
+        return ""
+    }
+
+    static func save(_ value: String) {
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(base as CFDictionary)
+        let v = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if v.isEmpty { return }
+        var add = base
+        add[kSecValueData as String] = Data(v.utf8)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(add as CFDictionary, nil)
+    }
+}
+
+// MARK: - Errors / results
+
+struct AIError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+struct AIResult {
+    let image: UIImage
+    let credits: Double?
+}
+
+struct AIModel: Identifiable, Hashable {
+    let id: String
+    let title: String
+    static let enhance = AIModel(id: "picsart-enhance", title: "تحسين الجودة")
+    static let removeBG = AIModel(id: "picsart-sod-v8-2", title: "إزالة الخلفية")
+    static let changeBG = AIModel(id: "picsart-change-bg", title: "خلفية بالكتابة")
+    static let editPicsart = AIModel(id: "picsart-qwen-image-edit", title: "Picsart Edit")
+    static let editGrok = AIModel(id: "grok-imagine-image-2.0", title: "Grok Imagine 2.0")
+    static let editBanana = AIModel(id: "gemini-nano-banana-3", title: "Nano Banana 3")
+    static let editors: [AIModel] = [.editPicsart, .editGrok, .editBanana]
+}
+
+// MARK: - Picsart API Platform client
+// Documented endpoints (picsart.com/api-platform/docs/api-reference):
+//   POST https://api.picsart.com/workflows/v1/models/submit   -> task id
+//   GET  https://api.picsart.com/workflows/v1/models/{id}/result
+//   Authorization: Bearer <key>
+
+final class PicsartClient {
+    static let shared = PicsartClient()
+    private let base = "https://api.picsart.com/workflows/v1/models"
+    private let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 90
+        c.timeoutIntervalForResource = 300
+        return URLSession(configuration: c)
+    }()
+
+    func run(model: AIModel, image: UIImage, prompt: String?, progress: @escaping (String) -> Void) async throws -> AIResult {
+        let key = KeyStore.load()
+        if key.isEmpty { throw AIError("لا يوجد كود. افتح الإعدادات والصق كود Picsart.") }
+
+        progress("تجهيز الصورة…")
+        let prepared = FX.resized(image, maxSide: 2048)
+        guard let jpeg = prepared.jpegData(compressionQuality: 0.9) else {
+            throw AIError("تعذّر تجهيز الصورة.")
+        }
+        let dataURI = "data:image/jpeg;base64," + jpeg.base64EncodedString()
+
+        var inner: [String: Any] = ["imageUrls": [dataURI]]
+        if let p = prompt?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
+            inner["prompt"] = p
+        }
+        let body: [String: Any] = ["params": ["model": model.id, "params": inner]]
+
+        progress("إرسال إلى Picsart…")
+        var req = URLRequest(url: URL(string: base + "/submit")!)
+        req.httpMethod = "POST"
+        req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let first = try await send(req)
+
+        var json = first
+        var credits = Self.credits(json)
+        var taskID = Self.taskID(json)
+        var tries = 0
+        while true {
+            if let u = Self.resultURL(json) {
+                progress("تنزيل النتيجة…")
+                let img = try await download(u)
+                return AIResult(image: img, credits: credits)
+            }
+            let status = Self.status(json)
+            if status == "FAILED" || status == "ERROR" || status == "CANCELED" || status == "CANCELLED" {
+                throw AIError("فشل التعديل عند Picsart: " + Self.message(json))
+            }
+            guard let id = taskID else {
+                throw AIError("رد غير مفهوم من Picsart: " + Self.message(json))
+            }
+            tries += 1
+            if tries > 90 { throw AIError("انتهى وقت الانتظار. جرّب مرة ثانية.") }
+            progress("Picsart يعدّل الصورة… (\(tries * 2) ث)")
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            var poll = URLRequest(url: URL(string: base + "/" + id + "/result")!)
+            poll.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+            json = try await send(poll)
+            if let c = Self.credits(json) { credits = c }
+            if let t = Self.taskID(json) { taskID = t }
+        }
+    }
+
+    // MARK: networking
+
+    private func send(_ req: URLRequest) async throws -> [String: Any] {
+        let (data, resp): (Data, URLResponse)
+        do {
+            (data, resp) = try await session.data(for: req)
+        } catch {
+            throw AIError("لا يوجد اتصال بالإنترنت أو الخادم لا يرد: " + error.localizedDescription)
+        }
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if code < 200 || code >= 300 {
+            var detail = ""
+            if let o = obj { detail = Self.message(o) }
+            if detail.isEmpty { detail = String(String(data: data, encoding: .utf8)?.prefix(300) ?? "") }
+            switch code {
+            case 401, 403: throw AIError("الكود غير مقبول (\(code)). تأكد من الكود في الإعدادات.\n" + detail)
+            case 402: throw AIError("الرصيد لا يكفي (\(code)).\n" + detail)
+            case 429: throw AIError("طلبات كثيرة (\(code)). انتظر قليلاً ثم جرّب.\n" + detail)
+            default: throw AIError("خطأ من Picsart (\(code)).\n" + detail)
+            }
+        }
+        guard let o = obj else { throw AIError("رد غير مفهوم من Picsart.") }
+        return o
+    }
+
+    private func download(_ url: URL) async throws -> UIImage {
+        let (data, _) = try await session.data(from: url)
+        guard let img = UIImage(data: data) else { throw AIError("النتيجة ليست صورة صالحة.") }
+        return FX.normalized(img)
+    }
+
+    // MARK: tolerant JSON readers
+
+    private static func inner(_ j: [String: Any]) -> [String: Any] {
+        (j["response"] as? [String: Any]) ?? (j["data"] as? [String: Any]) ?? j
+    }
+
+    private static func status(_ j: [String: Any]) -> String {
+        let r = inner(j)
+        return ((r["status"] as? String) ?? "").uppercased()
+    }
+
+    private static func taskID(_ j: [String: Any]) -> String? {
+        let r = inner(j)
+        for k in ["id", "taskId", "task_id", "inference_id"] {
+            if let s = r[k] as? String, !s.isEmpty { return s }
+        }
+        return nil
+    }
+
+    private static func resultURL(_ j: [String: Any]) -> URL? {
+        let r = inner(j)
+        guard let res = r["result"] as? [String: Any] else { return nil }
+        if let s = res["url"] as? String, let u = URL(string: s), s.hasPrefix("http") { return u }
+        if let items = res["items"] as? [[String: Any]] {
+            for it in items {
+                if let s = it["url"] as? String, let u = URL(string: s), s.hasPrefix("http") { return u }
+            }
+        }
+        return nil
+    }
+
+    private static func credits(_ j: [String: Any]) -> Double? {
+        let r = inner(j)
+        if let u = r["usage"] as? [String: Any] {
+            if let d = u["credits"] as? Double { return d }
+            if let n = u["credits"] as? NSNumber { return n.doubleValue }
+        }
+        return nil
+    }
+
+    private static func message(_ j: [String: Any]) -> String {
+        var parts: [String] = []
+        func scan(_ d: [String: Any]) {
+            for k in ["message", "detail", "reason", "error", "error_description", "title"] {
+                if let s = d[k] as? String, !s.isEmpty, !parts.contains(s) { parts.append(s) }
+                if let sub = d[k] as? [String: Any] { scan(sub) }
+            }
+        }
+        scan(j)
+        if let r = j["response"] as? [String: Any] { scan(r) }
+        if parts.isEmpty, let d = try? JSONSerialization.data(withJSONObject: j),
+           let s = String(data: d, encoding: .utf8) {
+            return String(s.prefix(300))
+        }
+        return parts.joined(separator: " — ")
+    }
+}

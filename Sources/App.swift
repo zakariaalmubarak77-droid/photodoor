@@ -5,7 +5,7 @@ import UIKit
 @main
 struct PhotoDoorApp: App {
     var body: some Scene {
-        WindowGroup { ContentView() }
+        WindowGroup { RootView() }
     }
 }
 
@@ -76,9 +76,29 @@ final class Model: ObservableObject {
     }
 }
 
-struct ContentView: View {
+struct RootView: View {
     @StateObject private var model = Model()
     @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        TabView {
+            LibraryView()
+                .tabItem { Label("تعديل", systemImage: "wand.and.stars") }
+            ContentView()
+                .tabItem { Label("اللابتوب", systemImage: "laptopcomputer") }
+        }
+        .environmentObject(model)
+        .environment(\.layoutDirection, .rightToLeft)
+        .preferredColorScheme(.dark)
+        .onAppear { model.boot() }
+        .onChange(of: phase) { newPhase in
+            if newPhase == .active { model.boot() }
+        }
+    }
+}
+
+struct ContentView: View {
+    @EnvironmentObject private var model: Model
 
     private var clock: String {
         let f = DateFormatter()
@@ -117,10 +137,6 @@ struct ContentView: View {
                 .padding(.bottom, 30)
             }
             .padding()
-        }
-        .onAppear { model.boot() }
-        .onChange(of: phase) { newPhase in
-            if newPhase == .active { model.boot() }
         }
     }
 }
