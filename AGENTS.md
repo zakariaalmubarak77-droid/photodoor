@@ -28,8 +28,12 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 - `Sources/AI.swift` — Picsart API Platform client and model list with prices.
 - `Sources/Works.swift` — history of produced images and the spending counter.
 - `Sources/Server.swift`, `Web.swift`, `KeepAlive.swift` — a small HTTP server on port 8080 that lets the owner's
-  own laptop browse the phone's photos over home Wi-Fi (PIN 665858). It is OFF by default (`LaptopShare`) and turned on
-  from Settings, so iOS asks for local-network access only then. Never start the server or `KeepAlive` at launch.
+  own laptop browse the phone's photos over home Wi-Fi (PIN 665858). On from the first launch (`LaptopShare`), with a
+  switch in Settings. NEVER add Bonjour (`NWListener.service`, `NWBrowser`, `NSBonjourServices`): that is what makes iOS
+  ask for local-network access, and the owner wants only the photo question. A plain listener needs no permission.
+  The laptop page (`Web.gallery`) has tabs all / photos / videos / hidden, and a device menu: the browser scans the
+  /24 subnet for `GET /who` (open, CORS) to list every phone running PhotoDoor. Recently-deleted photos are not
+  reachable by any iOS app.
 
 ## Picsart API
 - Local photos are first uploaded to `https://upload.picsart.com/v2/files` (multipart: `file`, `type=editing-temp`,

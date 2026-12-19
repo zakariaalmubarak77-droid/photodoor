@@ -61,6 +61,7 @@ final class Model: ObservableObject {
         PhotoServer.shared.onRequest = { [weak self] in
             DispatchQueue.main.async { self?.hits += 1 }
         }
+        LaptopShare.prepareName()
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.now = Date()
@@ -74,11 +75,30 @@ final class Model: ObservableObject {
     }
 }
 
-/// Showing the phone's photos to the owner's laptop. Off until the owner turns it on in Settings,
-/// so iOS asks for local-network access only then, not at first launch.
+/// Showing the phone's photos to the owner's laptop. On from the first launch; the owner can turn it off in Settings.
+/// It needs no local-network permission because the server does not use Bonjour.
 enum LaptopShare {
     static let key = "laptopShare"
-    static var isOn: Bool { UserDefaults.standard.bool(forKey: key) }
+    static let nameKey = "deviceName"
+
+    static var isOn: Bool {
+        let d = UserDefaults.standard
+        return d.object(forKey: key) == nil ? true : d.bool(forKey: key)
+    }
+
+    /// Name shown on the laptop page when choosing between phones.
+    static var deviceName: String {
+        let n = (UserDefaults.standard.string(forKey: nameKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return n.isEmpty ? "iPhone" : n
+    }
+
+    /// Call on the main thread once at launch.
+    static func prepareName() {
+        let d = UserDefaults.standard
+        if (d.string(forKey: nameKey) ?? "").isEmpty {
+            d.set(UIDevice.current.name, forKey: nameKey)
+        }
+    }
 
     static func apply() {
         if Shot.active { return }

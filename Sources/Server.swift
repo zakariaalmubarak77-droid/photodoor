@@ -35,7 +35,8 @@ final class PhotoServer {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
             let l = try NWListener(using: params, on: nwPort)
-            l.service = NWListener.Service(name: "PhotoDoor", type: "_http._tcp")
+            // No Bonjour service here on purpose: advertising one is what makes iOS ask for
+            // local-network access. A plain listener accepts the laptop's connection without that question.
             l.newConnectionHandler = { [weak self] conn in
                 guard let self = self else { conn.cancel(); return }
                 conn.start(queue: self.queue)
@@ -119,6 +120,13 @@ final class PhotoServer {
         }
         onRequest?()
 
+        if path == "/who" {
+            let who: [String: Any] = ["app": "PhotoDoor", "name": LaptopShare.deviceName]
+            let data = (try? JSONSerialization.data(withJSONObject: who, options: [])) ?? Data("{}".utf8)
+            send(c, type: "application/json; charset=utf-8", body: data, extra: ["Access-Control-Allow-Origin: *", "Cache-Control: no-store"])
+            return
+        }
+
         let cookie = headers["cookie"] ?? ""
         let authed = cookie.contains("pd=\(pin)")
         if !authed {
@@ -171,7 +179,16 @@ final class PhotoServer {
         let o = PHFetchOptions()
         o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         let result: PHFetchResult<PHAsset>
-        if kind == "i" {
+        if kind == "h" {
+            o.includeHiddenAssets = true
+            let albums = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumAllHidden, options: nil)
+            if let hidden = albums.firstObject {
+                result = PHAsset.fetchAssets(in: hidden, options: o)
+            } else {
+                o.predicate = NSPredicate(format: "mediaType == %d", -99)
+                result = PHAsset.fetchAssets(with: o)
+            }
+        } else if kind == "i" {
             result = PHAsset.fetchAssets(with: .image, options: o)
         } else if kind == "v" {
             result = PHAsset.fetchAssets(with: .video, options: o)
@@ -186,7 +203,9 @@ final class PhotoServer {
 
     private func asset(_ query: [String: String]) -> PHAsset? {
         guard let id = query["id"], !id.isEmpty else { return nil }
-        return PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
+        let o = PHFetchOptions()
+        o.includeHiddenAssets = true
+        return PHAsset.fetchAssets(withLocalIdentifiers: [id], options: o).firstObject
     }
 
     private func list(_ c: NWConnection, _ query: [String: String]) {

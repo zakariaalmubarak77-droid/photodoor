@@ -12,15 +12,14 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: PhotoDoor
-        CFBundleShortVersionString: "9.0"
-        CFBundleVersion: "9"
+        CFBundleShortVersionString: "10.0"
+        CFBundleVersion: "10"
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         NSPhotoLibraryUsageDescription: "PhotoDoor edits your photos and shows them to your own computer over your home Wi-Fi."
         NSCameraUsageDescription: "PhotoDoor takes a photo so you can edit it."
         NSPhotoLibraryAddUsageDescription: "PhotoDoor saves edited photos as new photos."
         NSLocalNetworkUsageDescription: "PhotoDoor lets your own computer on the same Wi-Fi browse your photos."
-        NSBonjourServices: ["_http._tcp"]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIRequiresFullScreen: false
     settings:

@@ -570,7 +570,8 @@ struct CatalogScreen: View {
 struct SettingsScreen: View {
     @ObservedObject private var works = Works.shared
     @AppStorage("appearance") private var appearance = 0
-    @AppStorage(LaptopShare.key) private var laptopOn = false
+    @AppStorage(LaptopShare.key) private var laptopOn = true
+    @AppStorage(LaptopShare.nameKey) private var deviceName = ""
     @State private var laptopIP = ""
     @State private var key = KeyStore.load()
     @State private var note = ""
@@ -585,7 +586,7 @@ struct SettingsScreen: View {
                     spendCard
                     lookCard
                     laptopCard
-                    Text("PhotoDoor 9.0")
+                    Text("PhotoDoor 10.0")
                         .font(.footnote)
                         .foregroundColor(Theme.sub)
                         .padding(.top, 4)
@@ -696,8 +697,18 @@ struct SettingsScreen: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(Theme.accent)
                 }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("اسم هذا الجهاز (يظهر في قائمة الأجهزة على اللابتوب):")
+                        .font(.footnote)
+                        .foregroundColor(Theme.sub)
+                    TextField("مثال: هاتف زكريا", text: $deviceName)
+                        .foregroundColor(Theme.text)
+                        .padding(12)
+                        .background(Theme.bg)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
             }
-            Text("مطفأة في البداية. عند تشغيلها أول مرة يسألك الهاتف عن إذن الشبكة المحلية، وافق عليه. تعمل على واي فاي البيت فقط.")
+            Text("تعمل من أول فتح للتطبيق، على واي فاي البيت فقط، وبدون أي إذن إضافي. ثبّت التطبيق على كل أجهزتك، واختر بينها من صفحة اللابتوب.")
                 .font(.footnote)
                 .foregroundColor(Theme.sub)
         }

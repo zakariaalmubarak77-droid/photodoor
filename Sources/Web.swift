@@ -21,6 +21,13 @@ body{background:#111;color:#eee;font-family:Segoe UI,Tahoma,sans-serif;margin:0}
 header{position:sticky;top:0;background:#1b1b1b;padding:10px 14px;display:flex;gap:10px;align-items:center;z-index:5;flex-wrap:wrap}
 header button{background:#333;color:#eee;border:0;padding:8px 14px;border-radius:8px;cursor:pointer;font-size:15px}
 header button.on{background:#2e7d32}
+#devbtn{background:#5a1f66}
+#devs{display:none;background:#181818;padding:12px 14px;border-bottom:1px solid #333}
+#devs .d{display:inline-block;margin:4px;padding:10px 16px;border-radius:10px;background:#333;color:#eee;border:0;cursor:pointer;font-size:15px}
+#devs .d.me{background:#5a1f66}
+#devs .d small{display:block;color:#aaa;direction:ltr;font-size:11px}
+#devmsg{color:#aaa;font-size:14px;margin:6px 4px}
+.note{grid-column:1/-1;padding:40px 20px;color:#bbb;font-size:16px;text-align:center;line-height:1.9}
 #info{margin-inline-start:auto;color:#aaa;font-size:14px}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px;padding:4px}
 .c{position:relative;aspect-ratio:1;background:#222;overflow:hidden;cursor:pointer}
@@ -38,10 +45,12 @@ header button.on{background:#2e7d32}
 #wait{color:#aaa;margin-bottom:8px}
 </style></head><body>
 <header>
-<button data-k="a" class="on">الكل</button><button data-k="i">صور</button><button data-k="v">فيديو</button>
+<button id="devbtn">الجهاز: <span id="devname">…</span> ▾</button>
+<button data-k="a" class="on">الكل</button><button data-k="i">الصور</button><button data-k="v">الفيديوهات</button><button data-k="h">المخفية</button>
 <button id="selbtn">تحديد</button><button id="dlbtn" style="display:none">تنزيل المحدد</button>
 <span id="info"></span>
 </header>
+<div id="devs"><div id="devlist"></div><div id="devmsg"></div><button class="d" id="scanbtn">بحث عن أجهزتي في الشبكة</button></div>
 <div id="grid"></div><button id="more">تحميل المزيد</button>
 <div id="ov"><div id="wait"></div><div id="box"></div><div class="bar"><a id="dl" href="#">تنزيل الأصل</a><button id="cl">إغلاق</button></div></div>
 <script>
@@ -53,6 +62,8 @@ function load(){
   if(busy)return;busy=true;
   fetch('/api/list?kind='+kind+'&offset='+offset+'&limit=300').then(function(r){return r.json()}).then(function(j){
     total=j.total;
+    if(kind==='h'&&total===0&&offset===0){var n=document.createElement('div');n.className='note';
+      n.innerHTML='لا توجد صور مخفية ظاهرة للتطبيق.<br>آبل تقفل الألبوم المخفي عادةً.<br>جرّب: إعدادات الهاتف ← الصور ← أطفئ قفل الألبوم المخفي ببصمة الوجه، ثم حدّث الصفحة.';grid.appendChild(n)}
     j.items.forEach(function(it){
       var d=new Date(it.d*1000),mk=months[d.getMonth()]+' '+d.getFullYear();
       if(mk!==lastMonth){lastMonth=mk;var h=document.createElement('div');h.className='m';h.textContent=mk;grid.appendChild(h)}
@@ -93,6 +104,39 @@ function hide(){ov.style.display='none';box.innerHTML='';wait.textContent=''}
 document.getElementById('cl').onclick=hide;
 ov.onclick=function(e){if(e.target===ov)hide()};
 document.addEventListener('keydown',function(e){if(e.key==='Escape')hide()});
+var devs=[];try{devs=JSON.parse(localStorage.getItem('pd_devs')||'[]')}catch(e){devs=[]}
+var devPanel=document.getElementById('devs'),devList=document.getElementById('devlist'),devMsg=document.getElementById('devmsg'),scanning=false;
+function drawDevs(){
+  devList.innerHTML='';
+  devs.forEach(function(d){var b=document.createElement('button');b.className='d'+(d.ip===location.hostname?' me':'');
+    b.appendChild(document.createTextNode(d.name));var s=document.createElement('small');s.textContent=d.ip;b.appendChild(s);
+    b.onclick=function(){if(d.ip!==location.hostname)location.href='http://'+d.ip+':8080/'};devList.appendChild(b)});
+}
+function saveDevs(){try{localStorage.setItem('pd_devs',JSON.stringify(devs))}catch(e){}}
+function addDev(ip,name){var f=false;devs.forEach(function(d){if(d.ip===ip){d.name=name;f=true}});if(!f)devs.push({ip:ip,name:name})}
+function probe(ip){
+  var ctl=new AbortController(),t=setTimeout(function(){ctl.abort()},1500);
+  return fetch('http://'+ip+':8080/who',{signal:ctl.signal}).then(function(r){return r.json()}).then(function(j){
+    if(j&&j.app==='PhotoDoor'){addDev(ip,j.name||'iPhone');drawDevs()}}).catch(function(){}).then(function(){clearTimeout(t)});
+}
+function scan(){
+  if(scanning)return;var p=location.hostname.split('.');
+  if(p.length!==4){devMsg.textContent='افتح الصفحة بعنوان الهاتف الرقمي حتى يعمل البحث.';return}
+  scanning=true;devs=[];drawDevs();var base=p[0]+'.'+p[1]+'.'+p[2]+'.',next=1,done=0;
+  devMsg.textContent='جارٍ البحث في واي فاي البيت…';
+  function step(){
+    if(next>254){return}
+    var n=next++;probe(base+n).then(function(){done++;
+      if(done>=254){scanning=false;saveDevs();devMsg.textContent=devs.length>1?'':'لم أجد أجهزة أخرى. افتح PhotoDoor على الجهاز الآخر، ثم ابحث مرة ثانية.'}
+      else{step()}});
+  }
+  for(var i=0;i<32;i++)step();
+}
+document.getElementById('devbtn').onclick=function(){var open=devPanel.style.display==='block';devPanel.style.display=open?'none':'block';
+  if(!open){drawDevs();if(devs.length<2)scan()}};
+document.getElementById('scanbtn').onclick=scan;
+fetch('/who').then(function(r){return r.json()}).then(function(j){document.getElementById('devname').textContent=j.name;document.title='PhotoDoor — '+j.name;
+  addDev(location.hostname,j.name);saveDevs()}).catch(function(){});
 load();
 </script></body></html>
 """#
