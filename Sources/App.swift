@@ -86,9 +86,37 @@ struct EditorRequest: Identifiable {
 }
 
 final class AppState: ObservableObject {
+    /// Bottom bar: 0 home, 1 library, 2 text-to-image, 3 settings.
     @Published var tab = 0
+    /// Tabs at the top of the home screen: 0 photos, 1 AI, 2 my works.
+    @Published var homeTab = 0
     @Published var editor: EditorRequest?
-    @Published var showGenerate = false
+    @Published var showPicker = false
+    @Published var showNew = false
+    @Published var showSearch = false
+    @Published var catalog: CatalogSection?
+    var pickerStart = ""
+
+    func go(_ t: Int) {
+        withAnimation(.easeInOut(duration: 0.22)) { tab = t }
+    }
+
+    func home(_ t: Int) {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            tab = 0
+            homeTab = t
+        }
+    }
+
+    /// Opens the photo picker; the chosen photo opens in the editor at `start`.
+    func pick(start: String = "") {
+        pickerStart = start
+        showPicker = true
+    }
+
+    func launch(_ item: Launch) {
+        if item.start == "generate" { go(2) } else { pick(start: item.start) }
+    }
 
     func edit(asset: PHAsset, start: String = "") {
         editor = EditorRequest(asset: asset, image: nil, start: start)
@@ -100,37 +128,18 @@ final class AppState: ObservableObject {
 }
 
 enum Shot {
-    /// Used only for automated screenshots on the simulator: `-shot <name>`.
+    /// Used only for automated screenshots on the simulator: `-shot <name>` (add `-dark` for dark mode).
     static let name: String = {
         let a = ProcessInfo.processInfo.arguments
         if let i = a.firstIndex(of: "-shot"), i + 1 < a.count { return a[i + 1] }
         return ""
     }()
     static var active: Bool { !name.isEmpty }
+    static var dark: Bool { name.hasSuffix("-dark") }
+    static var base: String { dark ? String(name.dropLast(5)) : name }
 
     static func sampleImage() -> UIImage {
-        let size = CGSize(width: 1200, height: 1500)
-        let f = UIGraphicsImageRendererFormat()
-        f.scale = 1
-        return UIGraphicsImageRenderer(size: size, format: f).image { r in
-            let c = r.cgContext
-            let colors = [UIColor(red: 0.98, green: 0.62, blue: 0.35, alpha: 1).cgColor, UIColor(red: 0.45, green: 0.30, blue: 0.75, alpha: 1).cgColor, UIColor(red: 0.08, green: 0.12, blue: 0.30, alpha: 1).cgColor]
-            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: [0, 0.55, 1]) {
-                c.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
-            }
-            UIColor(red: 1, green: 0.93, blue: 0.7, alpha: 1).setFill()
-            c.fillEllipse(in: CGRect(x: 760, y: 260, width: 220, height: 220))
-            UIColor(red: 0.06, green: 0.08, blue: 0.18, alpha: 1).setFill()
-            c.move(to: CGPoint(x: 0, y: 1500))
-            c.addLine(to: CGPoint(x: 0, y: 1050))
-            c.addLine(to: CGPoint(x: 330, y: 760))
-            c.addLine(to: CGPoint(x: 600, y: 1020))
-            c.addLine(to: CGPoint(x: 850, y: 820))
-            c.addLine(to: CGPoint(x: 1200, y: 1120))
-            c.addLine(to: CGPoint(x: 1200, y: 1500))
-            c.closePath()
-            c.fillPath()
-        }
+        Art.scene(CGSize(width: 1200, height: 1500), .mountains, nil)
     }
 }
 
@@ -138,82 +147,188 @@ struct RootView: View {
     @StateObject private var model = Model()
     @StateObject private var app = AppState()
     @Environment(\.scenePhase) private var phase
+    @AppStorage("appearance") private var appearance = 0
 
-    init() {
-        let tab = UITabBarAppearance()
-        tab.configureWithOpaqueBackground()
-        tab.backgroundColor = UIColor(red: 0.05, green: 0.05, blue: 0.075, alpha: 1)
-        UITabBar.appearance().standardAppearance = tab
-        UITabBar.appearance().scrollEdgeAppearance = tab
-        let nav = UINavigationBarAppearance()
-        nav.configureWithOpaqueBackground()
-        nav.backgroundColor = UIColor(red: 0.035, green: 0.035, blue: 0.055, alpha: 1)
-        nav.titleTextAttributes = [.foregroundColor: UIColor.white]
-        nav.largeTitleTextAttributes = [.foregroundColor: UIColor.white]
-        nav.shadowColor = .clear
-        UINavigationBar.appearance().standardAppearance = nav
-        UINavigationBar.appearance().scrollEdgeAppearance = nav
-        UINavigationBar.appearance().compactAppearance = nav
+    private var scheme: ColorScheme? {
+        if Shot.active { return Shot.dark ? .dark : .light }
+        return appearance == 1 ? .light : (appearance == 2 ? .dark : nil)
     }
 
     var body: some View {
-        TabView(selection: $app.tab) {
-            HomeScreen()
-                .tabItem { Label("الرئيسية", systemImage: "house.fill") }
-                .tag(0)
-            LibraryScreen()
-                .tabItem { Label("الصور", systemImage: "photo.on.rectangle") }
-                .tag(1)
-            WorksScreen()
-                .tabItem { Label("أعمالي", systemImage: "square.stack.3d.up.fill") }
-                .tag(2)
-            SettingsScreen()
-                .tabItem { Label("الإعدادات", systemImage: "gearshape.fill") }
-                .tag(3)
+        ZStack {
+            Theme.bg.ignoresSafeArea()
+            HomeScreen().shown(app.tab == 0)
+            LibraryScreen().shown(app.tab == 1)
+            GenerateScreen().shown(app.tab == 2)
+            SettingsScreen().shown(app.tab == 3)
+            VStack(spacing: 12) {
+                Spacer(minLength: 0)
+                if app.tab == 0 {
+                    StartButton { app.pick() }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                BottomBar()
+            }
+            .padding(.bottom, 4)
+            .ignoresSafeArea(.keyboard, edges: .bottom)
         }
-        .tint(Theme.accent2)
+        .tint(Theme.accent)
         .environmentObject(app)
         .environment(\.layoutDirection, .rightToLeft)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(scheme)
         .fullScreenCover(item: $app.editor) { req in
             EditorView(request: req)
                 .environmentObject(app)
                 .environment(\.layoutDirection, .rightToLeft)
         }
-        .sheet(isPresented: $app.showGenerate) {
-            GenerateScreen()
-                .environmentObject(app)
-                .environment(\.layoutDirection, .rightToLeft)
+        .sheet(isPresented: $app.showPicker) {
+            PhotoPickerSheet(title: "اختر صورة") { asset in
+                let start = app.pickerStart
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    app.edit(asset: asset, start: start)
+                }
+            }
+        }
+        .sheet(isPresented: $app.showNew) {
+            NewSheet().environmentObject(app).sheetStyle()
+        }
+        .sheet(isPresented: $app.showSearch) {
+            SearchSheet().environmentObject(app).sheetStyle()
+        }
+        .sheet(item: $app.catalog) { section in
+            CatalogScreen(section: section).environmentObject(app).sheetStyle()
         }
         .onAppear {
-            if !Shot.active || Shot.name == "library" || Shot.name == "albums" {
-                PhotoLib.shared.request()
-            }
             if Shot.active {
                 runShot()
             } else {
+                PhotoLib.shared.request()
                 model.boot()
             }
         }
         .onChange(of: phase) { newPhase in
-            if newPhase == .active && !Shot.active { model.boot() }
+            if newPhase == .active && !Shot.active {
+                model.boot()
+                if PhotoLib.shared.access == .granted { PhotoLib.shared.reload() }
+            }
         }
     }
 
     private func runShot() {
-        let name = Shot.name
-        if name == "library" { app.tab = 1 }
-        if name == "albums" { app.tab = 1 }
-        if name == "works" { app.tab = 2 }
-        if name == "settings" { app.tab = 3 }
-        if name == "generate" {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { app.showGenerate = true }
-        }
-        if name.hasPrefix("editor") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                let start = name.replacingOccurrences(of: "editor-", with: "panel:")
-                app.edit(image: Shot.sampleImage(), start: start)
+        if Works.shared.items.isEmpty {
+            let titles = ["إزالة الخلفية", "تعديل", "توليد: Flux 2 Klein", "تحسين الجودة", "تعديل", "خلفية بالكتابة"]
+            for (i, t) in titles.enumerated() {
+                Works.shared.add(image: Art.sample(i * 5 + 1), title: t, cost: i % 2 == 0 ? 0.011 : 0)
             }
         }
+        let name = Shot.base
+        func later(_ run: @escaping () -> Void) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: run)
+        }
+        switch name {
+        case "home-ai": app.homeTab = 1
+        case "works": app.homeTab = 2
+        case "library", "albums": app.tab = 1
+        case "generate": app.tab = 2
+        case "settings": app.tab = 3
+        case "new": later { app.showNew = true }
+        case "search": later { app.showSearch = true }
+        case "catalog": later { app.catalog = Catalog.frames }
+        case "picker": later { app.pick() }
+        default:
+            if name.hasPrefix("editor-") {
+                later { app.edit(image: Shot.sampleImage(), start: "panel:" + String(name.dropFirst(7))) }
+            } else if name.hasPrefix("start-") {
+                later { app.edit(image: Art.scene(CGSize(width: 1200, height: 900), .park, Art.Person()), start: String(name.dropFirst(6))) }
+            }
+        }
+    }
+}
+
+private extension View {
+    /// Keeps every main screen alive (scroll position, typed text) and fades between them.
+    func shown(_ on: Bool) -> some View {
+        self
+            .opacity(on ? 1 : 0)
+            .allowsHitTesting(on)
+            .accessibilityHidden(!on)
+    }
+}
+
+// MARK: - Floating bottom bar
+
+struct StartButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: "photo.fill").font(.system(size: 17, weight: .semibold))
+                Text("ابدأ بصورة").font(.system(size: 18, weight: .bold))
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 38)
+            .frame(height: 56)
+            .background(Theme.accent)
+            .clipShape(Capsule())
+            .shadow(color: Theme.accent.opacity(0.38), radius: 14, x: 0, y: 7)
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
+struct BottomBar: View {
+    @EnvironmentObject private var app: AppState
+
+    var body: some View {
+        HStack(spacing: 0) {
+            item(0, "house", "الرئيسية")
+            item(1, "photo.on.rectangle", "صوري")
+            Button {
+                app.showNew = true
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 54, height: 54)
+                    .background(Theme.accent)
+                    .clipShape(Circle())
+                    .shadow(color: Theme.accent.opacity(0.4), radius: 9, x: 0, y: 4)
+            }
+            .buttonStyle(PressStyle())
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel("جديد")
+            item(2, "wand.and.stars", "توليد صورة")
+            item(3, "gearshape", "الإعدادات")
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 68)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Theme.line, lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.13), radius: 20, x: 0, y: 8)
+        .padding(.horizontal, 22)
+    }
+
+    private func item(_ index: Int, _ icon: String, _ label: String) -> some View {
+        let on = app.tab == index
+        return Button {
+            Haptic.pick()
+            app.go(index)
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: icon)
+                    .symbolVariant(on ? .fill : .none)
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundColor(on ? Theme.accent : Theme.text.opacity(0.62))
+                    .frame(height: 26)
+                Circle()
+                    .fill(on ? Theme.accent : Color.clear)
+                    .frame(width: 5, height: 5)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }

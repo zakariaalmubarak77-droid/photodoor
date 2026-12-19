@@ -91,15 +91,7 @@ struct WorkThumb: View {
     @State private var img: UIImage?
 
     var body: some View {
-        Color(white: 0.12)
-            .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                if let img = img {
-                    Image(uiImage: img).resizable().scaledToFill()
-                }
-            }
-            .clipped()
-            .contentShape(Rectangle())
+        SquareImage(image: img)
             .onAppear {
                 if img != nil { return }
                 let it = item
@@ -111,56 +103,41 @@ struct WorkThumb: View {
     }
 }
 
-struct WorksScreen: View {
+/// The "أعمالي" tab of the home screen.
+struct WorksContent: View {
     @EnvironmentObject private var app: AppState
     @ObservedObject private var works = Works.shared
     @State private var selected: WorkItem?
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 3), count: 3)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 3)
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                Theme.bg.ignoresSafeArea()
-                ScrollView {
-                    VStack(spacing: 16) {
-                        HStack(spacing: 12) {
-                            stat("عدد الأعمال", String(works.items.count), "square.stack.3d.up.fill")
-                            stat("المصروف", money(works.spent), "creditcard.fill")
-                        }
-                        .padding(.horizontal, 16)
-                        if works.items.isEmpty {
-                            VStack(spacing: 10) {
-                                Image(systemName: "sparkles.rectangle.stack")
-                                    .font(.system(size: 44))
-                                    .foregroundColor(Theme.sub)
-                                Text("لا توجد أعمال بعد")
-                                    .font(.headline)
-                                    .foregroundColor(.white)
-                                Text("كل صورة تعدّلها أو تولّدها تُحفظ هنا تلقائياً.")
-                                    .font(.footnote)
-                                    .foregroundColor(Theme.sub)
-                            }
-                            .padding(.top, 70)
-                        } else {
-                            LazyVGrid(columns: columns, spacing: 3) {
-                                ForEach(works.items) { item in
-                                    WorkThumb(item: item)
-                                        .onTapGesture { selected = item }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.top, 12)
-                    .padding(.bottom, 24)
-                }
+        VStack(spacing: 22) {
+            HStack(spacing: 12) {
+                stat("عدد الأعمال", String(works.items.count), "square.stack.3d.up.fill")
+                stat("المصروف", money(works.spent), "creditcard.fill")
             }
-            .navigationTitle("أعمالي")
-            .navigationBarTitleDisplayMode(.large)
+            .padding(.horizontal, Theme.pad)
+            if works.items.isEmpty {
+                EmptyState(icon: "sparkles.rectangle.stack", title: "لا توجد أعمال بعد", text: "كل صورة تعدّلها أو تولّدها تُحفظ هنا تلقائياً.")
+                    .padding(.top, 50)
+            } else {
+                LazyVGrid(columns: columns, spacing: 4) {
+                    ForEach(works.items) { item in
+                        WorkThumb(item: item)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .onTapGesture {
+                                Haptic.tap()
+                                selected = item
+                            }
+                    }
+                }
+                .padding(.horizontal, 14)
+            }
         }
         .sheet(item: $selected) { item in
             WorkDetail(item: item) { image in
                 selected = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                     app.edit(image: image)
                 }
             }
@@ -170,20 +147,18 @@ struct WorksScreen: View {
     private func stat(_ title: String, _ value: String, _ icon: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 20))
-                .foregroundColor(.white)
-                .frame(width: 42, height: 42)
-                .background(Theme.gradient)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .font(.system(size: 19, weight: .medium))
+                .foregroundColor(Theme.accent)
+                .frame(width: 44, height: 44)
+                .background(Theme.bg)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 12)).foregroundColor(Theme.sub)
-                Text(value).font(.system(size: 18, weight: .bold, design: .rounded)).foregroundColor(.white)
+                Text(title).font(.system(size: 13)).foregroundColor(Theme.sub).lineLimit(1)
+                Text(value).font(.system(size: 19, weight: .bold, design: .rounded)).foregroundColor(Theme.text).lineLimit(1).minimumScaleFactor(0.7)
             }
             Spacer(minLength: 0)
         }
-        .padding(12)
-        .background(Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .card(13)
     }
 }
 
@@ -203,49 +178,45 @@ struct WorkDetail: View {
     }
 
     var body: some View {
-        ZStack {
-            Theme.bg.ignoresSafeArea()
-            VStack(spacing: 14) {
-                Capsule().fill(Color.white.opacity(0.25)).frame(width: 40, height: 5).padding(.top, 10)
-                if let image = image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .padding(.horizontal, 16)
-                } else {
-                    Spacer()
-                    ProgressView().tint(.white)
-                    Spacer()
-                }
-                VStack(spacing: 4) {
-                    Text(item.title).font(.headline).foregroundColor(.white)
-                    Text(dateText + (item.cost > 0 ? "   •   " + money(item.cost) : ""))
-                        .font(.footnote)
-                        .foregroundColor(Theme.sub)
-                    if !note.isEmpty {
-                        Text(note).font(.footnote).foregroundColor(Theme.good)
-                    }
-                }
-                HStack(spacing: 10) {
-                    action("تعديل", "slider.horizontal.3") {
-                        if let image = image { onEdit(image) }
-                    }
-                    action("حفظ", "square.and.arrow.down") { saveToPhotos() }
-                    action("مشاركة", "square.and.arrow.up") {
-                        share = ShareItem(url: Works.shared.fileURL(item))
-                    }
-                    action("حذف", "trash") {
-                        Works.shared.delete(item)
-                        dismiss()
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 18)
+        VStack(spacing: 14) {
+            SheetHeader(title: item.title) { dismiss() }
+            if let image = image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                    .padding(.horizontal, Theme.pad)
+                    .frame(maxHeight: .infinity)
+            } else {
+                ProgressView().tint(Theme.accent).frame(maxHeight: .infinity)
             }
+            VStack(spacing: 4) {
+                Text(dateText + (item.cost > 0 ? "   •   " + money(item.cost) : ""))
+                    .font(.footnote)
+                    .foregroundColor(Theme.sub)
+                    .environment(\.layoutDirection, .leftToRight)
+                if !note.isEmpty {
+                    Text(note).font(.footnote.weight(.semibold)).foregroundColor(Theme.accent)
+                }
+            }
+            HStack(spacing: 10) {
+                action("تعديل", "slider.horizontal.3") {
+                    if let image = image { onEdit(image) }
+                }
+                action("حفظ", "square.and.arrow.down") { saveToPhotos() }
+                action("مشاركة", "square.and.arrow.up") {
+                    share = ShareItem(url: Works.shared.fileURL(item))
+                }
+                action("حذف", "trash") {
+                    Works.shared.delete(item)
+                    dismiss()
+                }
+            }
+            .padding(.horizontal, Theme.pad)
+            .padding(.bottom, 18)
         }
-        .preferredColorScheme(.dark)
-        .environment(\.layoutDirection, .rightToLeft)
+        .background(Theme.bg.ignoresSafeArea())
+        .sheetStyle()
         .sheet(item: $share) { s in ShareSheet(items: [s.url]) }
         .onAppear {
             let it = item
@@ -258,15 +229,14 @@ struct WorkDetail: View {
 
     private func action(_ title: String, _ icon: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
-            VStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 19))
-                Text(title).font(.system(size: 12, weight: .medium))
+            VStack(spacing: 7) {
+                Image(systemName: icon).font(.system(size: 19, weight: .medium)).foregroundColor(Theme.accent)
+                Text(title).font(.system(size: 13, weight: .semibold)).foregroundColor(Theme.text)
             }
-            .foregroundColor(.white)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(Theme.card2)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.vertical, 13)
+            .background(Theme.tile)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(PressStyle())
     }
@@ -276,6 +246,7 @@ struct WorkDetail: View {
         Task {
             let ok = await PhotoSaver.save(image)
             note = ok ? "تم الحفظ في الصور ✓" : "تعذّر الحفظ"
+            if ok { Haptic.done() }
         }
     }
 }

@@ -53,209 +53,426 @@ struct LocalTool: Identifiable, Hashable {
     ]
 }
 
+/// Frame and fit tools, shared by the editor and the home catalogue.
+struct FrameOp: Identifiable {
+    let id: String
+    let title: String
+    let icon: String
+    let busy: String
+    let run: (UIImage) -> UIImage
+
+    static let all: [FrameOp] = [
+        FrameOp(id: "status", title: "حالة واتساب 9:16", icon: "bubble.left.and.bubble.right.fill", busy: "تجهيز…") { FX.fitted($0, ratio: 9.0 / 16.0) },
+        FrameOp(id: "square", title: "مربع 1:1", icon: "square", busy: "تجهيز…") { FX.fitted($0, ratio: 1) },
+        FrameOp(id: "45", title: "4:5", icon: "rectangle.portrait", busy: "تجهيز…") { FX.fitted($0, ratio: 4.0 / 5.0) },
+        FrameOp(id: "white", title: "إطار أبيض", icon: "square.dashed", busy: "إطار…") { FX.bordered($0, color: .white, fraction: 0.03) },
+        FrameOp(id: "wide", title: "أبيض عريض", icon: "square.dashed", busy: "إطار…") { FX.bordered($0, color: .white, fraction: 0.07) },
+        FrameOp(id: "black", title: "إطار أسود", icon: "square.dashed.inset.filled", busy: "إطار…") { FX.bordered($0, color: .black, fraction: 0.03) }
+    ]
+    static func find(_ id: String) -> FrameOp? { all.first { $0.id == id } }
+}
+
+/// One thing the owner can start from the home screen.
+struct Launch: Identifiable {
+    let id: String
+    let title: String
+    let icon: String
+    let price: String
+    /// Editor start code, or "generate".
+    let start: String
+    var split = false
+    var fit = false
+    let art: () -> UIImage
+}
+
+struct CatalogSection: Identifiable {
+    let id: String
+    let title: String
+    let items: [Launch]
+}
+
+enum Catalog {
+    static let free = "مجاني"
+
+    static let ai: [Launch] = {
+        var out = [Launch(id: "generate", title: "توليد صورة", icon: "wand.and.stars", price: "من $0.0002", start: "generate", split: true, art: { Art.tool("generate") })]
+        for t in AITool.all {
+            out.append(Launch(id: "ai-" + t.id, title: t.title, icon: t.icon, price: t.price, start: "ai:" + t.id, split: true, art: { Art.tool(t.id) }))
+        }
+        return out
+    }()
+
+    static let quick: [Launch] = LocalTool.all.map { t in
+        Launch(id: "tool-" + t.id, title: t.title, icon: t.icon, price: free, start: "panel:" + t.id, art: { Art.baseSquare })
+    }
+
+    static let colors = CatalogSection(id: "colors", title: "خلفيات بألوان جاهزة", items: Palette.names.indices.map { i in
+        Launch(id: "color-\(i)", title: "خلفية " + Palette.names[i], icon: "paintpalette", price: free, start: "bgcolor:\(i)", art: { Art.onColor(i) })
+    })
+
+    static let cutouts = CatalogSection(id: "cutouts", title: "إزالة الخلفية", items: [
+        Launch(id: "cut-local", title: "إزالة على الهاتف", icon: "scissors", price: free, start: "bgop:cut", art: { Art.cutout }),
+        Launch(id: "cut-ai", title: "إزالة بالذكاء", icon: "scissors", price: AITool.removeBG.price, start: "ai:removebg", split: true, art: { Art.tool("removebg") }),
+        Launch(id: "cut-blur", title: "تمويه الخلفية", icon: "camera.aperture", price: free, start: "bgop:blur", art: { Art.blurredBack }),
+        Launch(id: "cut-prompt", title: "خلفية بالكتابة", icon: "photo.on.rectangle.angled", price: AITool.background.price, start: "ai:bg", split: true, art: { Art.tool("bg") })
+    ])
+
+    static let frames = CatalogSection(id: "frames", title: "إطارات", items: FrameOp.all.map { f in
+        Launch(id: "frame-" + f.id, title: f.title, icon: f.icon, price: free, start: "frame:" + f.id, fit: true, art: { Art.cached("frame-" + f.id) { f.run(Art.base) } })
+    })
+
+    static let filters = CatalogSection(id: "filters", title: "فلاتر", items: FX.presets.map { p in
+        Launch(id: "filter-" + p.id, title: p.title, icon: "camera.filters", price: free, start: "filter:" + p.id, art: { Art.filter(p.id) })
+    })
+
+    static let sections: [CatalogSection] = [colors, cutouts, frames, filters]
+    static let everything: [Launch] = ai + quick + colors.items + cutouts.items + frames.items + filters.items
+}
+
+// MARK: - Home
+
 struct HomeScreen: View {
     @EnvironmentObject private var app: AppState
     @ObservedObject private var works = Works.shared
-    @State private var showPicker = false
-    @State private var pendingStart = ""
+    @ObservedObject private var lib = PhotoLib.shared
     @State private var hasKey = !KeyStore.load().isEmpty
-    private let aiColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
-    private let toolColumns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 4)
+    private let aiColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                Theme.bg.ignoresSafeArea()
+        VStack(spacing: 0) {
+            ScreenHeader(title: "PhotoDoor") {
+                HeaderIcon(icon: "magnifyingglass", label: "بحث") { app.showSearch = true }
+                HeaderIcon(icon: "creditcard", label: "المصروف") { app.home(2) }
+            }
+            TextTabs(titles: ["صور", "ذكاء اصطناعي", "أعمالي"], selection: $app.homeTab)
+            ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 22) {
-                        header
-                        hero
-                        if !hasKey { keyBanner }
-                        aiSection
-                        toolsSection
-                        if !works.items.isEmpty { recentSection }
+                    page
+                        .padding(.top, 22)
+                        .padding(.bottom, Theme.barSpace + 70)
+                }
+                .onAppear {
+                    if Shot.base == "home-2" || Shot.base == "home-3" {
+                        let target = Shot.base == "home-2" ? "ai" : "frames"
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { proxy.scrollTo(target, anchor: .top) }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 28)
                 }
             }
-            .toolbar(.hidden, for: .navigationBar)
+            .id(app.homeTab)
+            .transition(.opacity)
         }
+        .background(Theme.bg)
         .onAppear { hasKey = !KeyStore.load().isEmpty }
-        .sheet(isPresented: $showPicker) {
-            PhotoPickerSheet(title: "اختر صورة") { asset in
-                let start = pendingStart
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                    app.edit(asset: asset, start: start)
+        .onChange(of: app.tab) { _ in hasKey = !KeyStore.load().isEmpty }
+    }
+
+    @ViewBuilder
+    private var page: some View {
+        switch app.homeTab {
+        case 1: aiTab
+        case 2: WorksContent()
+        default: photosTab
+        }
+    }
+
+    // MARK: photos tab
+
+    private var photosTab: some View {
+        VStack(spacing: 30) {
+            if !hasKey { keyBanner.padding(.horizontal, Theme.pad) }
+            if !works.items.isEmpty { recentWorks }
+            if showPhones { recentPhotos }
+            quickTools
+            aiRow.id("ai")
+            ForEach(Catalog.sections) { section in
+                sectionRow(section).id(section.id)
+            }
+        }
+    }
+
+    private var showPhones: Bool {
+        Shot.active || (lib.access == .granted && lib.total > 0)
+    }
+
+    private var recentWorks: some View {
+        VStack(spacing: 14) {
+            SectionHeader(title: "آخر أعمالي", more: "المزيد") { app.home(2) }
+            HRow {
+                ForEach(works.items.prefix(12)) { item in
+                    Button {
+                        if let img = Works.shared.image(item) { app.edit(image: img) }
+                    } label: {
+                        WorkThumb(item: item)
+                            .frame(width: 108, height: 108)
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+                    .buttonStyle(PressStyle())
                 }
             }
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("PhotoDoor")
-                    .font(.system(size: 30, weight: .heavy, design: .rounded))
-                    .foregroundStyle(Theme.gradient)
-                Text("استوديو صورك")
-                    .font(.system(size: 13))
-                    .foregroundColor(Theme.sub)
-            }
-            Spacer()
-            Button {
-                app.tab = 2
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "creditcard.fill").font(.system(size: 12))
-                    Text(money(works.spent)).font(.system(size: 13, weight: .semibold, design: .rounded))
+    private var recentPhotos: some View {
+        VStack(spacing: 14) {
+            SectionHeader(title: "آخر صور هاتفي", more: "المزيد") { app.go(1) }
+            HRow {
+                if Shot.active {
+                    ForEach(0..<8, id: \.self) { i in
+                        Button { app.edit(image: Art.sample(i)) } label: { phoneTile(SquareImage(image: Art.sample(i))) }
+                            .buttonStyle(PressStyle())
+                    }
+                } else if let all = lib.all {
+                    ForEach(0..<min(12, all.count), id: \.self) { i in
+                        let asset = all.object(at: i)
+                        Button { app.edit(asset: asset) } label: { phoneTile(Thumb(asset: asset)) }
+                            .buttonStyle(PressStyle())
+                    }
                 }
-                .foregroundColor(.white)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Theme.card2)
-                .clipShape(Capsule())
+            }
+            .id(lib.version)
+        }
+    }
+
+    private func phoneTile<V: View>(_ view: V) -> some View {
+        view
+            .frame(width: 108, height: 108)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private var quickTools: some View {
+        VStack(spacing: 14) {
+            SectionHeader(title: "أدوات سريعة")
+            HRow(spacing: 10) {
+                ForEach(Catalog.quick) { item in
+                    Button { app.launch(item) } label: { QuickTile(icon: item.icon, title: item.title) }
+                        .buttonStyle(PressStyle())
+                }
             }
         }
     }
 
-    private var hero: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("عدّل صورك\nبالذكاء الاصطناعي")
-                .font(.system(size: 26, weight: .bold))
-                .foregroundColor(.white)
-                .lineSpacing(2)
-            Text("اختر صورة من هاتفك، أو اكتب وصفاً ودع الذكاء يرسمها.")
-                .font(.system(size: 13))
-                .foregroundColor(.white.opacity(0.85))
-            HStack(spacing: 10) {
-                Button {
-                    pendingStart = ""
-                    showPicker = true
-                } label: {
-                    Label("اختر صورة", systemImage: "photo.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.black)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 11)
-                        .background(Color.white)
-                        .clipShape(Capsule())
+    private var aiRow: some View {
+        VStack(spacing: 14) {
+            SectionHeader(title: "أدوات الذكاء الاصطناعي", more: "عرض الكل") { app.home(1) }
+            HRow(spacing: 14) {
+                ForEach(Catalog.ai) { item in
+                    Button { app.launch(item) } label: {
+                        PreviewCard(image: item.art(), title: item.title, price: item.price, width: 236, ratio: 1.47, split: item.split)
+                    }
+                    .buttonStyle(PressStyle())
                 }
-                .buttonStyle(PressStyle())
-                Button {
-                    app.showGenerate = true
-                } label: {
-                    Label("توليد صورة", systemImage: "wand.and.stars")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 11)
-                        .background(Color.white.opacity(0.2))
-                        .clipShape(Capsule())
-                }
-                .buttonStyle(PressStyle())
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(20)
-        .background(Theme.heroGradient)
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .shadow(color: Theme.accent.opacity(0.35), radius: 18, x: 0, y: 10)
+    }
+
+    private func sectionRow(_ section: CatalogSection) -> some View {
+        VStack(spacing: 14) {
+            SectionHeader(title: section.title, more: "عرض الكل") { app.catalog = section }
+            HRow {
+                ForEach(section.items) { item in
+                    Button { app.launch(item) } label: {
+                        PreviewCard(image: item.art(), title: item.title, price: item.price, width: 150, fit: item.fit, split: item.split)
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+        }
     }
 
     private var keyBanner: some View {
         Button {
-            app.tab = 3
+            app.go(3)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "key.fill")
-                    .foregroundColor(.black)
-                    .frame(width: 38, height: 38)
-                    .background(Theme.gold)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(Theme.accent)
+                    .frame(width: 42, height: 42)
+                    .background(Theme.bg)
                     .clipShape(Circle())
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text("أضف كود Picsart")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.white)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(Theme.text)
                     Text("لتفعيل أدوات الذكاء الاصطناعي")
-                        .font(.system(size: 12))
+                        .font(.system(size: 13))
                         .foregroundColor(Theme.sub)
                 }
-                Spacer()
-                Image(systemName: "chevron.backward").foregroundColor(Theme.sub)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.backward")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Theme.sub)
             }
-            .padding(14)
-            .background(Theme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .card(14)
         }
         .buttonStyle(PressStyle())
     }
 
-    private var aiSection: some View {
-        VStack(spacing: 12) {
-            SectionTitle(title: "ذكاء اصطناعي", subtitle: "السعر مكتوب على كل أداة، ويُخصم من رصيدك في Picsart")
-            LazyVGrid(columns: aiColumns, spacing: 10) {
-                Button {
-                    app.showGenerate = true
-                } label: {
-                    ToolTile(icon: "wand.and.stars", title: "توليد صورة", price: "من $0.0002", highlighted: true)
-                }
-                .buttonStyle(PressStyle())
-                ForEach(AITool.all) { tool in
-                    Button {
-                        pendingStart = "ai:" + tool.id
-                        showPicker = true
-                    } label: {
-                        ToolTile(icon: tool.icon, title: tool.title, price: tool.price, highlighted: true)
+    // MARK: AI tab
+
+    private var aiTab: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            if !hasKey { keyBanner }
+            Text("السعر مكتوب على كل أداة، ويُخصم من رصيدك في Picsart.")
+                .font(.system(size: 14))
+                .foregroundColor(Theme.sub)
+            LazyVGrid(columns: aiColumns, spacing: 20) {
+                ForEach(Catalog.ai) { item in
+                    Button { app.launch(item) } label: {
+                        PreviewCard(image: item.art(), title: item.title, price: item.price, ratio: 1.3, split: item.split)
                     }
                     .buttonStyle(PressStyle())
                 }
             }
-        }
-    }
-
-    private var toolsSection: some View {
-        VStack(spacing: 12) {
-            SectionTitle(title: "أدوات مجانية", subtitle: "تعمل على الهاتف نفسه، بدون إنترنت")
-            LazyVGrid(columns: toolColumns, spacing: 6) {
-                ForEach(LocalTool.all) { tool in
-                    Button {
-                        pendingStart = "panel:" + tool.id
-                        showPicker = true
-                    } label: {
-                        ToolTile(icon: tool.icon, title: tool.title, compact: true)
-                    }
-                    .buttonStyle(PressStyle())
-                }
-            }
-            .padding(.vertical, 8)
-            .background(Theme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        }
-    }
-
-    private var recentSection: some View {
-        VStack(spacing: 12) {
             HStack {
-                SectionTitle(title: "آخر أعمالي")
-                Button("الكل") { app.tab = 2 }
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundColor(Theme.accent2)
+                Image(systemName: "creditcard.fill").foregroundColor(Theme.accent)
+                Text("المصروف من هذا التطبيق").font(.system(size: 15)).foregroundColor(Theme.text)
+                Spacer(minLength: 4)
+                Text(money(works.spent)).font(.system(size: 17, weight: .bold, design: .rounded)).foregroundColor(Theme.text)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(works.items.prefix(12)) { item in
-                        WorkThumb(item: item)
-                            .frame(width: 110, height: 110)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .onTapGesture {
-                                if let img = Works.shared.image(item) { app.edit(image: img) }
+            .card()
+        }
+        .padding(.horizontal, Theme.pad)
+    }
+}
+
+// MARK: - Sheets: new, search, see-all
+
+struct NewSheet: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 12) {
+            SheetHeader(title: "جديد") { dismiss() }
+            VStack(spacing: 12) {
+                row("photo.fill", "صورة من هاتفي", "اختر صورة وابدأ التعديل", "") { app.pick() }
+                row("wand.and.stars", "توليد صورة بالذكاء", "اكتب وصفاً والذكاء يرسمها", "من $0.0002") { app.go(2) }
+                row("square.stack.3d.up.fill", "من أعمالي", "كمّل على صورة عدّلتها سابقاً", "") { app.home(2) }
+            }
+            .padding(.horizontal, Theme.pad)
+            Spacer(minLength: 0)
+        }
+        .background(Theme.bg.ignoresSafeArea())
+        .presentationDetents([.height(380)])
+    }
+
+    private func row(_ icon: String, _ title: String, _ text: String, _ price: String, _ run: @escaping () -> Void) -> some View {
+        Button {
+            dismiss()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: run)
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 21, weight: .medium))
+                    .foregroundColor(Theme.accent)
+                    .frame(width: 50, height: 50)
+                    .background(Theme.bg)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.system(size: 17, weight: .bold)).foregroundColor(Theme.text)
+                    Text(text).font(.system(size: 13)).foregroundColor(Theme.sub).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 4)
+                if !price.isEmpty { PriceTag(text: price) }
+            }
+            .card(13)
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
+struct SearchSheet: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @FocusState private var focused: Bool
+
+    private var results: [Launch] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty { return Catalog.everything }
+        return Catalog.everything.filter { $0.title.localizedCaseInsensitiveContains(q) }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SheetHeader(title: "بحث") { dismiss() }
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundColor(Theme.sub)
+                TextField("ابحث عن أداة", text: $query)
+                    .focused($focused)
+                    .foregroundColor(Theme.text)
+                    .autocorrectionDisabled()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .background(Theme.tile)
+            .clipShape(Capsule())
+            .padding(.horizontal, Theme.pad)
+            .padding(.bottom, 10)
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    if results.isEmpty {
+                        EmptyState(icon: "magnifyingglass", title: "لا توجد نتيجة", text: "جرّب كلمة ثانية.")
+                            .padding(.top, 50)
+                    }
+                    ForEach(results) { item in
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { app.launch(item) }
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: item.icon)
+                                    .font(.system(size: 19, weight: .medium))
+                                    .foregroundColor(Theme.accent)
+                                    .frame(width: 46, height: 46)
+                                    .background(Theme.tile)
+                                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                                Text(item.title).font(.system(size: 16, weight: .semibold)).foregroundColor(Theme.text).lineLimit(1)
+                                Spacer(minLength: 4)
+                                PriceTag(text: item.price)
                             }
+                            .padding(.vertical, 7)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressStyle())
                     }
                 }
+                .padding(.horizontal, Theme.pad)
+                .padding(.bottom, 30)
             }
         }
+        .background(Theme.bg.ignoresSafeArea())
+    }
+}
+
+struct CatalogScreen: View {
+    let section: CatalogSection
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SheetHeader(title: section.title) { dismiss() }
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 20) {
+                    ForEach(section.items) { item in
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { app.launch(item) }
+                        } label: {
+                            PreviewCard(image: item.art(), title: item.title, price: item.price, fit: item.fit, split: item.split)
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+                .padding(.horizontal, Theme.pad)
+                .padding(.top, 6)
+                .padding(.bottom, 30)
+            }
+        }
+        .background(Theme.bg.ignoresSafeArea())
     }
 }
 
@@ -263,109 +480,127 @@ struct HomeScreen: View {
 
 struct SettingsScreen: View {
     @ObservedObject private var works = Works.shared
+    @AppStorage("appearance") private var appearance = 0
     @State private var key = KeyStore.load()
     @State private var note = ""
+    private let looks = ["تلقائي", "فاتح", "داكن"]
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                Theme.bg.ignoresSafeArea()
-                ScrollView {
-                    VStack(spacing: 18) {
-                        card {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Label("كود Picsart", systemImage: "key.fill")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundColor(.white)
-                                SecureField("الصق الكود هنا", text: $key)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .padding(12)
-                                    .background(Theme.card2)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .foregroundColor(.white)
-                                HStack(spacing: 10) {
-                                    small("لصق", "doc.on.clipboard") {
-                                        if let s = UIPasteboard.general.string {
-                                            key = s.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        }
-                                    }
-                                    small("حفظ", "checkmark") {
-                                        KeyStore.save(key)
-                                        note = key.isEmpty ? "تم حذف الكود" : "تم الحفظ ✓"
-                                    }
-                                    small("حذف", "trash") {
-                                        key = ""
-                                        KeyStore.save("")
-                                        note = "تم حذف الكود"
-                                    }
-                                }
-                                if !note.isEmpty {
-                                    Text(note).font(.footnote).foregroundColor(Theme.good)
-                                }
-                                Text("الكود يُحفظ داخل هذا الهاتف فقط. الأدوات المجانية تعمل بدون كود.")
-                                    .font(.footnote)
-                                    .foregroundColor(Theme.sub)
-                            }
-                        }
-                        card {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Label("الرصيد", systemImage: "creditcard.fill")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundColor(.white)
-                                HStack {
-                                    Text("المصروف من هذا التطبيق")
-                                        .foregroundColor(Theme.sub)
-                                    Spacer()
-                                    Text(money(works.spent))
-                                        .font(.system(size: 17, weight: .bold, design: .rounded))
-                                        .foregroundColor(.white)
-                                }
-                                .font(.system(size: 14))
-                                HStack(spacing: 10) {
-                                    small("صفّر العدّاد", "arrow.counterclockwise") { works.resetSpend() }
-                                    small("حسابي في Picsart", "safari") {
-                                        if let u = URL(string: "https://picsart.com/api-platform/dashboard/billing") {
-                                            UIApplication.shared.open(u)
-                                        }
-                                    }
-                                }
-                                Text("الرصيد الحقيقي المتبقي تراه في حسابك في Picsart. الدفع مسبق: ما ينخصم أكثر مما شحنته.")
-                                    .font(.footnote)
-                                    .foregroundColor(Theme.sub)
-                            }
-                        }
-                        Text("PhotoDoor 5.0")
-                            .font(.footnote)
-                            .foregroundColor(Theme.sub)
+        VStack(spacing: 0) {
+            ScreenHeader(title: "الإعدادات")
+            ScrollView {
+                VStack(spacing: 16) {
+                    keyCard
+                    spendCard
+                    lookCard
+                    Text("PhotoDoor 6.0")
+                        .font(.footnote)
+                        .foregroundColor(Theme.sub)
+                        .padding(.top, 4)
+                }
+                .padding(.horizontal, Theme.pad)
+                .padding(.top, 8)
+                .padding(.bottom, Theme.barSpace)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .background(Theme.bg)
+    }
+
+    private func title(_ text: String, _ icon: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).foregroundColor(Theme.accent)
+            Text(text).foregroundColor(Theme.text)
+        }
+        .font(.system(size: 17, weight: .bold))
+    }
+
+    private var keyCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            title("كود Picsart", "key.fill")
+            SecureField("الصق الكود هنا", text: $key)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .foregroundColor(Theme.text)
+                .padding(13)
+                .background(Theme.bg)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            HStack(spacing: 8) {
+                SmallButton(title: "لصق", icon: "doc.on.clipboard") {
+                    if let s = UIPasteboard.general.string {
+                        key = s.trimmingCharacters(in: .whitespacesAndNewlines)
                     }
-                    .padding(16)
+                }
+                SmallButton(title: "حفظ", icon: "checkmark") {
+                    KeyStore.save(key)
+                    note = key.isEmpty ? "تم حذف الكود" : "تم الحفظ ✓"
+                    Haptic.done()
+                }
+                SmallButton(title: "حذف", icon: "trash") {
+                    key = ""
+                    KeyStore.save("")
+                    note = "تم حذف الكود"
                 }
             }
-            .navigationTitle("الإعدادات")
-            .navigationBarTitleDisplayMode(.large)
+            if !note.isEmpty {
+                Text(note).font(.footnote.weight(.semibold)).foregroundColor(Theme.accent)
+            }
+            Text("الكود يُحفظ داخل هذا الهاتف فقط. الأدوات المجانية تعمل بدون كود.")
+                .font(.footnote)
+                .foregroundColor(Theme.sub)
         }
+        .card()
     }
 
-    private func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {
-        content()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .background(Theme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    private var spendCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            title("الرصيد", "creditcard.fill")
+            HStack {
+                Text("المصروف من هذا التطبيق")
+                    .font(.system(size: 15))
+                    .foregroundColor(Theme.text)
+                Spacer(minLength: 4)
+                Text(money(works.spent))
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundColor(Theme.text)
+            }
+            HStack(spacing: 8) {
+                SmallButton(title: "صفّر العدّاد", icon: "arrow.counterclockwise") { works.resetSpend() }
+                SmallButton(title: "حسابي في Picsart", icon: "safari") {
+                    if let u = URL(string: "https://picsart.com/api-platform/dashboard/billing") {
+                        UIApplication.shared.open(u)
+                    }
+                }
+            }
+            Text("الرصيد الحقيقي المتبقي تراه في حسابك في Picsart. الدفع مسبق: ما ينخصم أكثر مما شحنته.")
+                .font(.footnote)
+                .foregroundColor(Theme.sub)
+        }
+        .card()
     }
 
-    private func small(_ title: String, _ icon: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            Label(title, systemImage: icon)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(.white)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(Theme.card2)
-                .clipShape(Capsule())
+    private var lookCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            title("المظهر", "circle.lefthalf.filled")
+            HStack(spacing: 8) {
+                ForEach(looks.indices, id: \.self) { i in
+                    Button {
+                        Haptic.pick()
+                        appearance = i
+                    } label: {
+                        Text(looks[i])
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(appearance == i ? .white : Theme.text)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(appearance == i ? Theme.accent : Theme.bg)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
-        .buttonStyle(PressStyle())
+        .card()
     }
 }
 
@@ -373,7 +608,6 @@ struct SettingsScreen: View {
 
 struct GenerateScreen: View {
     @EnvironmentObject private var app: AppState
-    @Environment(\.dismiss) private var dismiss
     @State private var prompt = ""
     @State private var model: AIModel = .genKlein
     @State private var ratio = "1:1"
@@ -388,116 +622,113 @@ struct GenerateScreen: View {
     private let ideas = ["A cozy cabin in a snowy forest at night, warm lights", "Portrait of a lion wearing a suit, studio lighting", "Futuristic city at sunset, cinematic", "Minimal logo of a door made of light"]
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                Theme.bg.ignoresSafeArea()
+        ZStack {
+            VStack(spacing: 0) {
+                ScreenHeader(title: "توليد صورة")
                 ScrollView {
                     VStack(spacing: 16) {
-                        if let result = result {
-                            Image(uiImage: result)
-                                .resizable()
-                                .scaledToFit()
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            if !note.isEmpty {
-                                Text(note).font(.footnote).foregroundColor(Theme.good)
-                            }
-                            HStack(spacing: 10) {
-                                PrimaryButton(title: "فتح في المحرّر", icon: "slider.horizontal.3") {
-                                    let img = result
-                                    dismiss()
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { app.edit(image: img) }
-                                }
-                                PrimaryButton(title: "حفظ", icon: "square.and.arrow.down") {
-                                    Task {
-                                        let ok = await PhotoSaver.save(result)
-                                        note = ok ? "تم الحفظ في الصور ✓" : "تعذّر الحفظ"
-                                    }
-                                }
-                            }
-                        }
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("صف الصورة").font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
-                            TextField("مثال: A red sports car on a mountain road", text: $prompt, axis: .vertical)
-                                .lineLimit(3...6)
-                                .padding(12)
-                                .background(Theme.card2)
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .foregroundColor(.white)
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(ideas, id: \.self) { idea in
-                                        Button { prompt = idea } label: {
-                                            Text(idea)
-                                                .font(.system(size: 12))
-                                                .foregroundColor(.white)
-                                                .lineLimit(1)
-                                                .padding(.horizontal, 12)
-                                                .padding(.vertical, 8)
-                                                .background(Theme.card2)
-                                                .clipShape(Capsule())
-                                        }
-                                    }
-                                }
-                            }
-                            Text("الكتابة بالإنجليزية تعطي نتيجة أدق.")
-                                .font(.footnote).foregroundColor(Theme.sub)
-                        }
-                        .padding(16)
-                        .background(Theme.card)
-                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("النموذج").font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
-                            ForEach(AIModel.generators) { m in
-                                Button { model = m } label: {
-                                    HStack {
-                                        Image(systemName: model == m ? "largecircle.fill.circle" : "circle")
-                                            .foregroundColor(model == m ? Theme.accent2 : Theme.sub)
-                                        Text(m.title).foregroundColor(.white).font(.system(size: 15))
-                                        Spacer()
-                                        PriceTag(text: m.price)
-                                    }
-                                    .padding(.vertical, 6)
-                                }
-                            }
-                            Text("المقاس").font(.system(size: 15, weight: .semibold)).foregroundColor(.white).padding(.top, 6)
-                            HStack(spacing: 8) {
-                                ForEach(ratios, id: \.self) { r in
-                                    Button { ratio = r } label: { Chip(title: r, selected: ratio == r) }
-                                }
-                            }
-                        }
-                        .padding(16)
-                        .background(Theme.card)
-                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-
+                        if let result = result { resultCard(result) }
+                        promptCard
+                        modelCard
                         PrimaryButton(title: "توليد  •  " + model.price, icon: "wand.and.stars") { generate() }
                             .disabled(busy)
                     }
-                    .padding(16)
+                    .padding(.horizontal, Theme.pad)
+                    .padding(.top, 8)
+                    .padding(.bottom, Theme.barSpace)
                 }
-                if busy {
-                    Color.black.opacity(0.6).ignoresSafeArea()
-                    VStack(spacing: 14) {
-                        ProgressView().scaleEffect(1.4).tint(.white)
-                        Text(busyText).foregroundColor(.white).font(.callout)
+                .scrollDismissesKeyboard(.interactively)
+            }
+            if busy { BusyOverlay(text: busyText) }
+        }
+        .background(Theme.bg)
+        .alert("تنبيه", isPresented: $showError) {
+            Button("حسناً", role: .cancel) {}
+        } message: {
+            Text(errorText)
+        }
+    }
+
+    private func resultCard(_ image: UIImage) -> some View {
+        VStack(spacing: 12) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            if !note.isEmpty {
+                Text(note).font(.footnote.weight(.semibold)).foregroundColor(Theme.accent)
+            }
+            HStack(spacing: 10) {
+                PrimaryButton(title: "فتح في المحرّر", icon: "slider.horizontal.3") { app.edit(image: image) }
+                PrimaryButton(title: "حفظ", icon: "square.and.arrow.down") {
+                    Task {
+                        let ok = await PhotoSaver.save(image)
+                        note = ok ? "تم الحفظ في الصور ✓" : "تعذّر الحفظ"
+                        if ok { Haptic.done() }
                     }
                 }
             }
-            .navigationTitle("توليد صورة")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("إغلاق") { dismiss() }
+        }
+    }
+
+    private var promptCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("صف الصورة").font(.system(size: 17, weight: .bold)).foregroundColor(Theme.text)
+            TextField("مثال: A red sports car on a mountain road", text: $prompt, axis: .vertical)
+                .lineLimit(3...6)
+                .foregroundColor(Theme.text)
+                .padding(13)
+                .background(Theme.bg)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(ideas, id: \.self) { idea in
+                        Button { prompt = idea } label: {
+                            Text(idea)
+                                .font(.system(size: 13))
+                                .foregroundColor(Theme.text)
+                                .lineLimit(1)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 9)
+                                .background(Theme.bg)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(PressStyle())
+                    }
                 }
             }
-            .alert("تنبيه", isPresented: $showError) {
-                Button("حسناً", role: .cancel) {}
-            } message: {
-                Text(errorText)
+            Text("الكتابة بالإنجليزية تعطي نتيجة أدق.")
+                .font(.footnote).foregroundColor(Theme.sub)
+        }
+        .card()
+    }
+
+    private var modelCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("النموذج").font(.system(size: 17, weight: .bold)).foregroundColor(Theme.text)
+            ForEach(AIModel.generators) { m in
+                Button {
+                    Haptic.pick()
+                    model = m
+                } label: {
+                    ModelRow(model: m, selected: model == m)
+                }
+                .buttonStyle(.plain)
+            }
+            Text("المقاس").font(.system(size: 17, weight: .bold)).foregroundColor(Theme.text).padding(.top, 6)
+            HStack(spacing: 8) {
+                ForEach(ratios, id: \.self) { r in
+                    Button {
+                        Haptic.pick()
+                        ratio = r
+                    } label: {
+                        Chip(title: r, selected: ratio == r)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
-        .preferredColorScheme(.dark)
+        .card()
     }
 
     private func generate() {
@@ -528,11 +759,30 @@ struct GenerateScreen: View {
                 Works.shared.addSpend(cost)
                 Works.shared.add(image: res.image, title: "توليد: " + m.title, cost: cost)
                 note = "تم ✓  التكلفة: " + money(cost)
+                Haptic.done()
             } catch {
                 busy = false
                 errorText = error.localizedDescription
                 showError = true
             }
         }
+    }
+}
+
+struct ModelRow: View {
+    let model: AIModel
+    let selected: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                .font(.system(size: 20))
+                .foregroundColor(selected ? Theme.accent : Theme.sub)
+            Text(model.title).foregroundColor(Theme.text).font(.system(size: 16, weight: .medium))
+            Spacer(minLength: 4)
+            PriceTag(text: model.price)
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
     }
 }

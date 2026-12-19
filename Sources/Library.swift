@@ -28,6 +28,8 @@ final class PhotoLib: ObservableObject {
     @Published var access: PhotoAccess = .unknown
     @Published var albums: [AlbumInfo] = []
     @Published var total = 0
+    /// Goes up every time the library is read again, so open grids rebuild.
+    @Published var version = 0
     private(set) var all: PHFetchResult<PHAsset>?
 
     private static let months = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
@@ -57,6 +59,7 @@ final class PhotoLib: ObservableObject {
         let r = PHAsset.fetchAssets(with: PhotoLib.imageOptions())
         all = r
         total = r.count
+        version += 1
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let list = PhotoLib.buildAlbums()
             DispatchQueue.main.async { self?.albums = list }
@@ -154,6 +157,9 @@ enum PhotoSaver {
                 let req = PHAssetCreationRequest.forAsset()
                 req.addResource(with: .photo, data: e.data, options: nil)
             }
+            await MainActor.run {
+                if PhotoLib.shared.access == .granted { PhotoLib.shared.reload() }
+            }
             return true
         } catch {
             return false
@@ -163,23 +169,31 @@ enum PhotoSaver {
 
 // MARK: - Thumbnails and grids
 
-struct Thumb: View {
-    let asset: PHAsset
-    var side: CGFloat = 320
-    @State private var img: UIImage?
+struct SquareImage: View {
+    let image: UIImage?
 
     var body: some View {
-        Color(white: 0.12)
+        Theme.tile
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if let img = img {
-                    Image(uiImage: img)
+                if let image = image {
+                    Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
                 }
             }
             .clipped()
             .contentShape(Rectangle())
+    }
+}
+
+struct Thumb: View {
+    let asset: PHAsset
+    var side: CGFloat = 320
+    @State private var img: UIImage?
+
+    var body: some View {
+        SquareImage(image: img)
             .onAppear { load() }
     }
 
@@ -197,66 +211,106 @@ struct Thumb: View {
     }
 }
 
-struct AssetGrid: View {
-    let result: PHFetchResult<PHAsset>
-    let onPick: (PHAsset) -> Void
+/// What a photo grid shows. Real photos come from `PhotoLib.source`; `mock` is for simulator screenshots.
+struct GridSource {
+    let token: String
+    let count: Int
+    let cell: (Int) -> AnyView
+    let sections: () -> [MonthSection]
+    let pick: (Int) -> Void
+
+    static func mock(_ count: Int, pick: @escaping (UIImage) -> Void) -> GridSource {
+        let a = min(7, count), b = min(19, count)
+        return GridSource(token: "mock-\(count)", count: count, cell: { AnyView(SquareImage(image: Art.sample($0))) }, sections: {
+            var out = [MonthSection(id: 1, title: "ديسمبر 2026", range: 0..<a)]
+            if b > a { out.append(MonthSection(id: 2, title: "نوفمبر 2026", range: a..<b)) }
+            if count > b { out.append(MonthSection(id: 3, title: "أكتوبر 2026", range: b..<count)) }
+            return out
+        }, pick: { pick(Art.sample($0)) })
+    }
+}
+
+extension PhotoLib {
+    func source(_ album: AlbumInfo?, pick: @escaping (PHAsset) -> Void) -> GridSource {
+        let r = fetch(album)
+        return GridSource(token: (album?.id ?? "all") + "-\(version)-\(r.count)", count: r.count, cell: { AnyView(Thumb(asset: r.object(at: $0))) }, sections: { PhotoLib.sections(r) }, pick: { pick(r.object(at: $0)) })
+    }
+}
+
+struct PhotoGrid: View {
+    let source: GridSource
+    var bottomPad: CGFloat = 30
     @State private var sections: [MonthSection] = []
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
+    @State private var sectionsToken = ""
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 3)
+
+    private var live: [MonthSection] { sectionsToken == source.token ? sections : [] }
 
     var body: some View {
         ScrollView {
-            if result.count == 0 {
-                VStack(spacing: 10) {
-                    Image(systemName: "photo.on.rectangle.angled")
-                        .font(.system(size: 44))
-                        .foregroundColor(Theme.sub)
-                    Text("لا توجد صور هنا")
-                        .foregroundColor(Theme.sub)
-                }
-                .padding(.top, 80)
-            } else if sections.isEmpty {
-                LazyVGrid(columns: columns, spacing: 2) {
-                    ForEach(0..<min(result.count, 60), id: \.self) { i in
+            if source.count == 0 {
+                EmptyState(icon: "photo.on.rectangle.angled", title: "لا توجد صور هنا")
+                    .padding(.top, 80)
+            } else if live.isEmpty {
+                LazyVGrid(columns: columns, spacing: 4) {
+                    ForEach(0..<min(source.count, 60), id: \.self) { i in
                         cell(i)
                     }
                 }
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
             } else {
-                LazyVGrid(columns: columns, spacing: 2, pinnedViews: [.sectionHeaders]) {
-                    ForEach(sections) { s in
+                LazyVGrid(columns: columns, spacing: 4, pinnedViews: [.sectionHeaders]) {
+                    ForEach(live) { s in
                         Section {
                             ForEach(Array(s.range), id: \.self) { i in
                                 cell(i)
                             }
                         } header: {
-                            HStack {
-                                Text(s.title)
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundColor(.white)
-                                Spacer()
-                                Text(String(s.range.count))
-                                    .font(.system(size: 12))
-                                    .foregroundColor(Theme.sub)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(Theme.bg.opacity(0.94))
+                            header(s)
                         }
                     }
                 }
+                .padding(.horizontal, 14)
+                .padding(.bottom, bottomPad)
             }
         }
-        .task {
-            if !sections.isEmpty { return }
-            let r = result
-            let s = await Task.detached(priority: .userInitiated) { PhotoLib.sections(r) }.value
+        .task(id: source.token) {
+            let token = source.token
+            if sectionsToken == token { return }
+            let make = source.sections
+            let s = await Task.detached(priority: .userInitiated) { make() }.value
             sections = s
+            sectionsToken = token
         }
     }
 
+    private func header(_ s: MonthSection) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(s.title)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundColor(Theme.text)
+            Spacer()
+            Text(String(s.range.count))
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(Theme.sub)
+        }
+        .padding(.horizontal, 6)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
+        .background(Theme.bg.opacity(0.96))
+    }
+
+    @ViewBuilder
     private func cell(_ i: Int) -> some View {
-        let a = result.object(at: i)
-        return Thumb(asset: a)
-            .onTapGesture { onPick(a) }
+        if i < source.count {
+            source.cell(i)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .onTapGesture {
+                    Haptic.tap()
+                    source.pick(i)
+                }
+        }
     }
 }
 
@@ -266,143 +320,173 @@ struct AccessGate<Content: View>: View {
 
     var body: some View {
         Group {
-            switch lib.access {
-            case .unknown:
-                ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .denied:
-                VStack(spacing: 12) {
-                    Image(systemName: "lock.rectangle.stack")
-                        .font(.system(size: 44))
-                        .foregroundColor(Theme.sub)
-                    Text("لا يوجد إذن للصور")
-                        .font(.headline)
-                        .foregroundColor(.white)
-                    Text("افتح الإعدادات ← PhotoDoor ← الصور، واختر: وصول كامل.")
-                        .font(.footnote)
-                        .foregroundColor(Theme.sub)
-                        .multilineTextAlignment(.center)
-                    Button("فتح الإعدادات") {
-                        if let u = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(u)
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.accent)
-                }
-                .padding(30)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .granted:
+            if Shot.active {
                 content()
+            } else {
+                switch lib.access {
+                case .unknown:
+                    ProgressView().tint(Theme.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
+                case .denied:
+                    VStack(spacing: 18) {
+                        EmptyState(icon: "lock.rectangle.stack", title: "لا يوجد إذن للصور", text: "افتح الإعدادات ← PhotoDoor ← الصور، واختر: وصول كامل.")
+                        PrimaryButton(title: "فتح الإعدادات", icon: "gearshape.fill") {
+                            if let u = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(u)
+                            }
+                        }
+                        .frame(maxWidth: 240)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                case .granted:
+                    content()
+                }
             }
         }
         .onAppear {
-            if lib.access == .unknown && (!Shot.active || Shot.name == "library" || Shot.name == "albums") { lib.request() }
+            if lib.access == .unknown && !Shot.active { lib.request() }
         }
     }
 }
 
 // MARK: - Library tab
 
+struct AlbumEntry: Identifiable {
+    let id: String
+    let title: String
+    let count: Int
+    let icon: String
+    let info: AlbumInfo?
+    var mock = 0
+
+    static let samples: [AlbumEntry] = [
+        AlbumEntry(id: "m1", title: "المفضلة", count: 42, icon: "heart.fill", info: nil, mock: 0),
+        AlbumEntry(id: "m2", title: "سيلفي", count: 118, icon: "person.crop.square", info: nil, mock: 4),
+        AlbumEntry(id: "m3", title: "لقطات الشاشة", count: 305, icon: "camera.viewfinder", info: nil, mock: 3),
+        AlbumEntry(id: "m4", title: "رحلة الصيف", count: 64, icon: "rectangle.stack", info: nil, mock: 1),
+        AlbumEntry(id: "m5", title: "العائلة", count: 230, icon: "rectangle.stack", info: nil, mock: 6),
+        AlbumEntry(id: "m6", title: "أضيفت مؤخراً", count: 18, icon: "clock", info: nil, mock: 2)
+    ]
+}
+
 struct LibraryScreen: View {
     @EnvironmentObject private var app: AppState
     @ObservedObject private var lib = PhotoLib.shared
-    @State private var mode = Shot.name == "albums" ? 1 : 0
-    private let albumColumns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 2)
+    @State private var mode = Shot.base == "albums" ? 1 : 0
+    private let albumColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+
+    private var entries: [AlbumEntry] {
+        if Shot.active { return AlbumEntry.samples }
+        return lib.albums.map { AlbumEntry(id: $0.id, title: $0.title, count: $0.count, icon: $0.icon, info: $0) }
+    }
+
+    private var allSource: GridSource {
+        if Shot.active { return .mock(36) { app.edit(image: $0) } }
+        return lib.source(nil) { app.edit(asset: $0) }
+    }
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                Theme.bg.ignoresSafeArea()
+            VStack(spacing: 0) {
+                ScreenHeader(title: "صوري") {
+                    Text(String(Shot.active ? 36 : lib.total) + " صورة")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(Theme.sub)
+                }
+                TextTabs(titles: ["كل الصور", "الألبومات"], selection: $mode)
                 AccessGate {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 8) {
-                            Button { mode = 0 } label: { Chip(title: "كل الصور", selected: mode == 0) }
-                            Button { mode = 1 } label: { Chip(title: "الألبومات", selected: mode == 1) }
-                            Spacer()
-                            Text(String(lib.total) + " صورة")
-                                .font(.system(size: 12))
-                                .foregroundColor(Theme.sub)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        if mode == 0 {
-                            AssetGrid(result: lib.fetch(nil)) { a in app.edit(asset: a) }
-                        } else {
-                            albumsView
-                        }
+                    if mode == 0 {
+                        PhotoGrid(source: allSource, bottomPad: Theme.barSpace)
+                    } else {
+                        albumsView
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .navigationTitle("الصور")
-            .navigationBarTitleDisplayMode(.inline)
+            .background(Theme.bg)
+            .toolbar(.hidden, for: .navigationBar)
         }
     }
 
     private var albumsView: some View {
         ScrollView {
-            if lib.albums.isEmpty {
-                Text("لا توجد ألبومات")
-                    .foregroundColor(Theme.sub)
-                    .padding(.top, 60)
+            if entries.isEmpty {
+                EmptyState(icon: "rectangle.stack", title: "لا توجد ألبومات")
+                    .padding(.top, 80)
             } else {
-                LazyVGrid(columns: albumColumns, spacing: 14) {
-                    ForEach(lib.albums) { album in
+                LazyVGrid(columns: albumColumns, spacing: 22) {
+                    ForEach(entries) { entry in
                         NavigationLink {
-                            AlbumScreen(album: album)
+                            AlbumScreen(entry: entry)
                         } label: {
-                            AlbumCard(album: album)
+                            AlbumCard(entry: entry)
                         }
                         .buttonStyle(PressStyle())
                     }
                 }
-                .padding(14)
+                .padding(.horizontal, Theme.pad)
+                .padding(.top, 18)
+                .padding(.bottom, Theme.barSpace)
             }
         }
     }
 }
 
 struct AlbumCard: View {
-    let album: AlbumInfo
+    let entry: AlbumEntry
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ZStack(alignment: .topLeading) {
-                if let c = album.cover {
-                    Thumb(asset: c, side: 500)
-                } else {
-                    Theme.card2.aspectRatio(1, contentMode: .fit)
+        VStack(alignment: .leading, spacing: 9) {
+            cover
+                .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                .overlay(alignment: .topLeading) {
+                    Image(systemName: entry.icon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(Theme.accent)
+                        .frame(width: 30, height: 30)
+                        .background(Color.white.opacity(0.92))
+                        .clipShape(Circle())
+                        .padding(9)
                 }
-                Image(systemName: album.icon)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(.white)
-                    .padding(7)
-                    .background(Color.black.opacity(0.5))
-                    .clipShape(Circle())
-                    .padding(8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.title)
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(Theme.text)
+                    .lineLimit(1)
+                Text(String(entry.count) + " صورة")
+                    .font(.system(size: 13))
+                    .foregroundColor(Theme.sub)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            Text(album.title)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(.white)
-                .lineLimit(1)
-            Text(String(album.count))
-                .font(.system(size: 12))
-                .foregroundColor(Theme.sub)
+        }
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var cover: some View {
+        if let c = entry.info?.cover {
+            Thumb(asset: c, side: 500)
+        } else if entry.info == nil {
+            SquareImage(image: Art.sample(entry.mock))
+        } else {
+            SquareImage(image: nil)
         }
     }
 }
 
 struct AlbumScreen: View {
-    let album: AlbumInfo
+    let entry: AlbumEntry
     @EnvironmentObject private var app: AppState
+    @ObservedObject private var lib = PhotoLib.shared
+
+    private var source: GridSource {
+        if let info = entry.info { return lib.source(info) { app.edit(asset: $0) } }
+        return .mock(18) { app.edit(image: $0) }
+    }
 
     var body: some View {
-        ZStack {
-            Theme.bg.ignoresSafeArea()
-            AssetGrid(result: PhotoLib.shared.fetch(album)) { a in app.edit(asset: a) }
-        }
-        .navigationTitle(album.title)
-        .navigationBarTitleDisplayMode(.inline)
+        PhotoGrid(source: source, bottomPad: Theme.barSpace)
+            .background(Theme.bg)
+            .navigationTitle(entry.title)
+            .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -412,28 +496,26 @@ struct PhotoPickerSheet: View {
     let title: String
     let onPick: (PHAsset) -> Void
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var lib = PhotoLib.shared
+
+    private var source: GridSource {
+        if Shot.active { return .mock(36) { _ in dismiss() } }
+        return lib.source(nil) { a in
+            dismiss()
+            onPick(a)
+        }
+    }
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                Theme.bg.ignoresSafeArea()
-                AccessGate {
-                    AssetGrid(result: PhotoLib.shared.fetch(nil)) { a in
-                        dismiss()
-                        onPick(a)
-                    }
-                }
+        VStack(spacing: 0) {
+            SheetHeader(title: title, closeTitle: "إلغاء") { dismiss() }
+            AccessGate {
+                PhotoGrid(source: source)
             }
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("إلغاء") { dismiss() }
-                }
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .preferredColorScheme(.dark)
-        .environment(\.layoutDirection, .rightToLeft)
+        .background(Theme.bg.ignoresSafeArea())
+        .sheetStyle()
     }
 }
 

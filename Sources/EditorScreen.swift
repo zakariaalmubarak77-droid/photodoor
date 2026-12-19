@@ -76,37 +76,30 @@ struct PromptSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                Theme.bg.ignoresSafeArea()
-                ScrollView {
-                    VStack(spacing: 14) {
-                        if tool.needsSecondImage { secondCard }
-                        promptCard
-                        if tool.models.count > 1 { modelCard }
-                        PrimaryButton(title: "ابدأ  •  " + (tool.models.count > 1 ? model.price : tool.price), icon: "sparkles") {
-                            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                            let m = model
-                            let s = second
-                            dismiss()
-                            onStart(t, m, s)
-                        }
-                        .disabled(!ready)
-                        .opacity(ready ? 1 : 0.45)
+        VStack(spacing: 0) {
+            SheetHeader(title: tool.title, closeTitle: "إلغاء") { dismiss() }
+            ScrollView {
+                VStack(spacing: 14) {
+                    if tool.needsSecondImage { secondCard }
+                    promptCard
+                    if tool.models.count > 1 { modelCard }
+                    PrimaryButton(title: "ابدأ  •  " + (tool.models.count > 1 ? model.price : tool.price), icon: "sparkles") {
+                        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let m = model
+                        let s = second
+                        dismiss()
+                        onStart(t, m, s)
                     }
-                    .padding(16)
+                    .disabled(!ready)
+                    .opacity(ready ? 1 : 0.4)
                 }
+                .padding(.horizontal, Theme.pad)
+                .padding(.bottom, 24)
             }
-            .navigationTitle(tool.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("إلغاء") { dismiss() }
-                }
-            }
+            .scrollDismissesKeyboard(.interactively)
         }
-        .preferredColorScheme(.dark)
-        .environment(\.layoutDirection, .rightToLeft)
+        .background(Theme.bg.ignoresSafeArea())
+        .sheetStyle()
         .sheet(isPresented: $showPicker) {
             PhotoPickerSheet(title: "الصورة الثانية") { asset in
                 loadingSecond = true
@@ -122,90 +115,83 @@ struct PromptSheet: View {
     private var promptCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(tool.placeholder)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(.white)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundColor(Theme.text)
             TextField("اكتب هنا…", text: $text, axis: .vertical)
                 .lineLimit(3...6)
-                .padding(12)
-                .background(Theme.card2)
+                .foregroundColor(Theme.text)
+                .padding(13)
+                .background(Theme.bg)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .foregroundColor(.white)
             ForEach(tool.suggestions, id: \.self) { s in
                 Button { text = s } label: {
-                    HStack {
-                        Image(systemName: "lightbulb").foregroundColor(Theme.gold)
+                    HStack(spacing: 8) {
+                        Image(systemName: "lightbulb").foregroundColor(Theme.accent)
                         Text(s)
-                            .font(.system(size: 13))
-                            .foregroundColor(.white)
+                            .font(.system(size: 14))
+                            .foregroundColor(Theme.text)
                             .multilineTextAlignment(.leading)
                         Spacer(minLength: 0)
                     }
-                    .padding(10)
-                    .background(Theme.card2.opacity(0.6))
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(11)
+                    .background(Theme.bg)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
+                .buttonStyle(PressStyle())
             }
             Text("الكتابة بالإنجليزية تعطي نتيجة أدق.")
                 .font(.footnote)
                 .foregroundColor(Theme.sub)
         }
-        .padding(16)
-        .background(Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .card()
     }
 
     private var modelCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("النموذج")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(.white)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundColor(Theme.text)
             ForEach(tool.models) { m in
-                Button { model = m } label: {
-                    HStack {
-                        Image(systemName: model == m ? "largecircle.fill.circle" : "circle")
-                            .foregroundColor(model == m ? Theme.accent2 : Theme.sub)
-                        Text(m.title).foregroundColor(.white).font(.system(size: 15))
-                        Spacer()
-                        PriceTag(text: m.price)
-                    }
-                    .padding(.vertical, 6)
+                Button {
+                    Haptic.pick()
+                    model = m
+                } label: {
+                    ModelRow(model: m, selected: model == m)
                 }
+                .buttonStyle(.plain)
             }
         }
-        .padding(16)
-        .background(Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .card()
     }
 
     private var secondCard: some View {
         Button { showPicker = true } label: {
             HStack(spacing: 12) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.card2)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.bg)
                     if let second = second {
                         Image(uiImage: second).resizable().scaledToFill()
                     } else if loadingSecond {
-                        ProgressView().tint(.white)
+                        ProgressView().tint(Theme.accent)
                     } else {
-                        Image(systemName: "plus").foregroundColor(.white)
+                        Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).foregroundColor(Theme.accent)
                     }
                 }
                 .frame(width: 64, height: 64)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(second == nil ? "اختر الصورة الثانية" : "تم اختيار الصورة الثانية")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.white)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(Theme.text)
                     Text("الصورة المفتوحة هي رقم 1، وهذه رقم 2")
-                        .font(.system(size: 12))
+                        .font(.system(size: 13))
                         .foregroundColor(Theme.sub)
                 }
-                Spacer()
+                Spacer(minLength: 0)
             }
-            .padding(12)
-            .background(Theme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .card(12)
         }
+        .buttonStyle(PressStyle())
     }
 }
 
@@ -238,6 +224,7 @@ enum Palette {
         UIColor(red: 0.62, green: 0.40, blue: 1.0, alpha: 1),
         UIColor(red: 1.0, green: 0.45, blue: 0.75, alpha: 1)
     ]
+    static let names = ["بيضاء", "سوداء", "حمراء", "صفراء", "خضراء", "زرقاء", "بنفسجية", "وردية"]
 }
 
 struct EditorCategory: Identifiable {
@@ -310,18 +297,21 @@ struct EditorView: View {
                 if !note.isEmpty {
                     Text(note)
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(Theme.good)
+                        .foregroundColor(Theme.accent)
                         .padding(.vertical, 6)
                 }
                 panel
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity)
-                    .background(Theme.card)
+                    .background(Theme.tile)
                 categoryBar
             }
-            if busy { busyOverlay }
+            if busy { BusyOverlay(text: busyText) }
         }
-        .preferredColorScheme(.dark)
+        .animation(.easeInOut(duration: 0.2), value: busy)
+        .animation(.easeInOut(duration: 0.2), value: category)
+        .environment(\.colorScheme, .dark)
+        .statusBarHidden(true)
         .task { await loadImage() }
         .alert("تنبيه", isPresented: $showError) {
             Button("حسناً", role: .cancel) {}
@@ -334,19 +324,6 @@ struct EditorView: View {
             }
         }
         .sheet(item: $share) { s in ShareSheet(items: [s.url]) }
-    }
-
-    private var busyOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.6).ignoresSafeArea()
-            VStack(spacing: 14) {
-                ProgressView().scaleEffect(1.4).tint(.white)
-                Text(busyText).foregroundColor(.white).font(.callout)
-            }
-            .padding(26)
-            .background(Theme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        }
     }
 
     // MARK: top bar
@@ -367,7 +344,7 @@ struct EditorView: View {
                     .foregroundColor(.white)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 9)
-                    .background(Theme.gradient)
+                    .background(Theme.accent)
                     .clipShape(Capsule())
             }
             .buttonStyle(PressStyle())
@@ -382,7 +359,7 @@ struct EditorView: View {
             .font(.system(size: 15, weight: .semibold))
             .foregroundColor(.white)
             .frame(width: 38, height: 38)
-            .background(showOriginal ? Theme.accent : Theme.card2)
+            .background(showOriginal ? Theme.accent : Theme.tile2)
             .clipShape(Circle())
             .onLongPressGesture(minimumDuration: 0.01, maximumDistance: 60, perform: {}, onPressingChanged: { pressing in
                 showOriginal = pressing
@@ -395,7 +372,7 @@ struct EditorView: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(.white)
                 .frame(width: 38, height: 38)
-                .background(Theme.card2)
+                .background(Theme.tile2)
                 .clipShape(Circle())
         }
         .buttonStyle(PressStyle())
@@ -521,19 +498,23 @@ struct EditorView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 ForEach(EditorCategory.all) { c in
-                    Button { select(c.id) } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: c.icon).font(.system(size: 19, weight: .medium))
-                            Text(c.title).font(.system(size: 11, weight: .medium))
+                    Button {
+                        Haptic.pick()
+                        select(c.id)
+                    } label: {
+                        VStack(spacing: 5) {
+                            Image(systemName: c.icon).font(.system(size: 20, weight: .medium))
+                            Text(c.title).font(.system(size: 11, weight: .semibold))
                         }
-                        .foregroundColor(category == c.id ? Theme.accent2 : Theme.sub)
-                        .frame(width: 66, height: 52)
+                        .foregroundColor(category == c.id ? Theme.accent : Theme.sub)
+                        .frame(width: 66, height: 56)
                     }
+                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 8)
         }
-        .background(Color(red: 0.05, green: 0.05, blue: 0.075))
+        .background(Theme.bg)
         .disabled(busy || current == nil)
     }
 
@@ -558,8 +539,22 @@ struct EditorView: View {
             HStack(spacing: 2) {
                 ForEach(AITool.all) { tool in
                     Button { tapAI(tool) } label: {
-                        ToolTile(icon: tool.icon, title: tool.title, price: tool.price, highlighted: true, compact: true)
-                            .frame(width: 92)
+                        VStack(spacing: 6) {
+                            Image(systemName: tool.icon)
+                                .font(.system(size: 20, weight: .medium))
+                                .foregroundColor(Theme.accent)
+                                .frame(width: 50, height: 50)
+                                .background(Theme.tile2)
+                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            Text(tool.title)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                            PriceTag(text: tool.price)
+                        }
+                        .frame(width: 92)
+                        .padding(.vertical, 4)
                     }
                     .buttonStyle(PressStyle())
                 }
@@ -591,7 +586,7 @@ struct EditorView: View {
                 .padding(.horizontal, 12)
             }
             Slider(value: adjustBinding, in: AdjustParam.all[adjustIndex].range)
-                .tint(Theme.accent2)
+                .tint(Theme.accent)
                 .padding(.horizontal, 18)
                 .environment(\.layoutDirection, .leftToRight)
             HStack(spacing: 10) {
@@ -614,7 +609,7 @@ struct EditorView: View {
                 .foregroundColor(.white)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 9)
-                .background(Theme.gradient)
+                .background(Theme.accent)
                 .clipShape(Capsule())
         }
         .disabled(!enabled)
@@ -628,7 +623,7 @@ struct EditorView: View {
                     Button { runLocal("فلتر…") { FX.filtered($0, preset: p.id) } } label: {
                         VStack(spacing: 6) {
                             ZStack {
-                                Theme.card2
+                                Theme.tile2
                                 if let t = filterThumbs[p.id] {
                                     Image(uiImage: t).resizable().scaledToFill()
                                 }
@@ -696,14 +691,14 @@ struct EditorView: View {
                     .lineLimit(1...3)
                     .focused($textFocused)
                     .padding(10)
-                    .background(Theme.card2)
+                    .background(Theme.tile2)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .foregroundColor(.white)
                 Button { textBold.toggle() } label: {
                     Image(systemName: "bold")
                         .foregroundColor(.white)
                         .frame(width: 40, height: 40)
-                        .background(textBold ? Theme.accent : Theme.card2)
+                        .background(textBold ? Theme.accent : Theme.tile2)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
@@ -712,7 +707,7 @@ struct EditorView: View {
             HStack(spacing: 10) {
                 Image(systemName: "textformat.size").foregroundColor(Theme.sub)
                 Slider(value: $textSize, in: 0.03...0.3)
-                    .tint(Theme.accent2)
+                    .tint(Theme.accent)
                     .environment(\.layoutDirection, .leftToRight)
                 applyButton("تثبيت", enabled: !textValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                     textFocused = false
@@ -732,7 +727,7 @@ struct EditorView: View {
             HStack(spacing: 10) {
                 Image(systemName: "scribble").foregroundColor(Theme.sub)
                 Slider(value: $drawWidth, in: 0.003...0.05)
-                    .tint(Theme.accent2)
+                    .tint(Theme.accent)
                     .environment(\.layoutDirection, .leftToRight)
                 pill("تراجع", "arrow.uturn.backward") {
                     if !strokes.isEmpty { strokes.removeLast() }
@@ -746,12 +741,9 @@ struct EditorView: View {
     private var framePanel: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                pill("حالة واتساب 9:16", "bubble.left.and.bubble.right.fill") { runLocal("تجهيز…") { FX.fitted($0, ratio: 9.0 / 16.0) } }
-                pill("مربع 1:1", "square") { runLocal("تجهيز…") { FX.fitted($0, ratio: 1) } }
-                pill("4:5", "rectangle.portrait") { runLocal("تجهيز…") { FX.fitted($0, ratio: 4.0 / 5.0) } }
-                pill("إطار أبيض", "square.dashed") { runLocal("إطار…") { FX.bordered($0, color: .white, fraction: 0.03) } }
-                pill("أبيض عريض", "square.dashed") { runLocal("إطار…") { FX.bordered($0, color: .white, fraction: 0.07) } }
-                pill("إطار أسود", "square.dashed.inset.filled") { runLocal("إطار…") { FX.bordered($0, color: .black, fraction: 0.03) } }
+                ForEach(FrameOp.all) { f in
+                    pill(f.title, f.icon) { runLocal(f.busy, f.run) }
+                }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -767,7 +759,7 @@ struct EditorView: View {
             .foregroundColor(.white)
             .padding(.horizontal, 13)
             .padding(.vertical, 9)
-            .background(Theme.card2)
+            .background(Theme.tile2)
             .clipShape(Capsule())
         }
         .buttonStyle(PressStyle())
@@ -784,7 +776,7 @@ struct EditorView: View {
                     Circle()
                         .fill(Color(Palette.colors[i]))
                         .frame(width: 28, height: 28)
-                        .overlay(Circle().stroke(selection.wrappedValue == i ? Theme.accent2 : Color.white.opacity(0.35), lineWidth: selection.wrappedValue == i ? 3 : 1))
+                        .overlay(Circle().stroke(selection.wrappedValue == i ? Theme.accent : Color.white.opacity(0.35), lineWidth: selection.wrappedValue == i ? 3 : 1))
                 }
             }
         }
@@ -815,6 +807,22 @@ struct EditorView: View {
             select(id)
         } else if start.hasPrefix("ai:"), let tool = AITool.find(String(start.dropFirst(3))) {
             tapAI(tool)
+        } else if start.hasPrefix("frame:"), let f = FrameOp.find(String(start.dropFirst(6))) {
+            select("frame")
+            runLocal(f.busy, f.run)
+        } else if start.hasPrefix("filter:") {
+            let id = String(start.dropFirst(7))
+            select("filters")
+            runLocal("فلتر…") { FX.filtered($0, preset: id) }
+        } else if start.hasPrefix("bgcolor:"), let i = Int(start.dropFirst(8)), Palette.colors.indices.contains(i) {
+            select("background")
+            colorBackground(Palette.colors[i])
+        } else if start == "bgop:cut" {
+            select("background")
+            runLocalThrowing("إزالة الخلفية…") { try FX.cutout($0) }
+        } else if start == "bgop:blur" {
+            select("background")
+            runLocalThrowing("تمويه الخلفية…") { try FX.blurredBackground($0) }
         }
     }
 
@@ -977,6 +985,7 @@ struct EditorView: View {
                 Works.shared.addSpend(cost)
                 Works.shared.add(image: result.image, title: tool.title, cost: cost)
                 note = "تم ✓  التكلفة: " + money(cost)
+                Haptic.done()
             } catch {
                 busy = false
                 fail(error.localizedDescription)
@@ -1011,6 +1020,7 @@ struct EditorView: View {
                     unsaved = false
                 }
                 note = "تم الحفظ في الصور ✓ (الأصلية لم تتغيّر)"
+                Haptic.done()
             } else {
                 fail("تعذّر الحفظ في الصور.")
             }

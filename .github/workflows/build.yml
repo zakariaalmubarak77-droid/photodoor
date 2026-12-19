@@ -17,7 +17,7 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          xcodebuild -project PhotoDoor.xcodeproj -scheme PhotoDoor -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error|warning: unre|BUILD|\*\*" || true
+          xcodebuild -project PhotoDoor.xcodeproj -scheme PhotoDoor -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error:|warning: unre|BUILD|\*\*" || true
           test -d build/Build/Products/Release-iphoneos/PhotoDoor.app
       - name: Package IPA
         run: |
@@ -33,10 +33,10 @@ jobs:
             build.log
       - name: Simulator screenshots
         continue-on-error: true
-        timeout-minutes: 20
+        timeout-minutes: 25
         run: |
           set -x
-          xcodebuild -project PhotoDoor.xcodeproj -scheme PhotoDoor -configuration Debug -sdk iphonesimulator -derivedDataPath simbuild CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error|BUILD" || true
+          xcodebuild -project PhotoDoor.xcodeproj -scheme PhotoDoor -configuration Debug -sdk iphonesimulator -derivedDataPath simbuild CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD" || true
           APP=simbuild/Build/Products/Debug-iphonesimulator/PhotoDoor.app
           test -d "$APP"
           UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; c=[x for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']]; pro=[x for x in c if 'Pro Max' in x['name']] or c; print(pro[-1]['udid'])")
@@ -46,11 +46,11 @@ jobs:
           xcrun simctl privacy "$UDID" grant all com.zakaria.photodoor || true
           xcrun simctl privacy "$UDID" grant photos com.zakaria.photodoor || true
           mkdir shots
-          for s in home works settings generate editor-ai editor-adjust editor-filters editor-crop editor-background editor-text editor-draw editor-frame library albums; do
+          for s in home home-2 home-3 home-ai works library albums picker generate settings new search catalog editor-ai editor-adjust editor-filters editor-crop editor-background editor-text editor-draw editor-frame start-frame:status start-bgcolor:5 home-dark home-2-dark home-ai-dark library-dark albums-dark settings-dark generate-dark new-dark; do
             xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
             xcrun simctl launch "$UDID" com.zakaria.photodoor -shot $s
-            sleep 8
-            xcrun simctl io "$UDID" screenshot shots/$s.png
+            sleep 6
+            xcrun simctl io "$UDID" screenshot "shots/${s//:/-}.png"
           done
           sips -Z 1100 shots/*.png >/dev/null
           ls -la shots
