@@ -570,6 +570,8 @@ struct CatalogScreen: View {
 struct SettingsScreen: View {
     @ObservedObject private var works = Works.shared
     @AppStorage("appearance") private var appearance = 0
+    @AppStorage(LaptopShare.key) private var laptopOn = false
+    @State private var laptopIP = ""
     @State private var key = KeyStore.load()
     @State private var note = ""
     private let looks = ["تلقائي", "فاتح", "داكن"]
@@ -582,7 +584,8 @@ struct SettingsScreen: View {
                     keyCard
                     spendCard
                     lookCard
-                    Text("PhotoDoor 8.0")
+                    laptopCard
+                    Text("PhotoDoor 9.0")
                         .font(.footnote)
                         .foregroundColor(Theme.sub)
                         .padding(.top, 4)
@@ -666,6 +669,40 @@ struct SettingsScreen: View {
                 .foregroundColor(Theme.sub)
         }
         .card()
+    }
+
+    private var laptopCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            title("صوري على اللابتوب", "laptopcomputer")
+            Toggle(isOn: $laptopOn) {
+                Text("تشغيل")
+                    .font(.system(size: 15))
+                    .foregroundColor(Theme.text)
+            }
+            .tint(Theme.accent)
+            .onChange(of: laptopOn) { _ in
+                LaptopShare.apply()
+                laptopIP = localIP()
+            }
+            if laptopOn {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("افتح هذا العنوان في متصفح اللابتوب:")
+                        .font(.footnote)
+                        .foregroundColor(Theme.sub)
+                    Text(ltr(laptopIP.isEmpty ? "لا يوجد واي فاي" : "http://" + laptopIP + ":8080"))
+                        .font(.system(size: 16, weight: .semibold, design: .monospaced))
+                        .foregroundColor(Theme.text)
+                    Text("الرمز: " + ltr("665858"))
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Theme.accent)
+                }
+            }
+            Text("مطفأة في البداية. عند تشغيلها أول مرة يسألك الهاتف عن إذن الشبكة المحلية، وافق عليه. تعمل على واي فاي البيت فقط.")
+                .font(.footnote)
+                .foregroundColor(Theme.sub)
+        }
+        .card()
+        .onAppear { laptopIP = localIP() }
     }
 
     private var lookCard: some View {

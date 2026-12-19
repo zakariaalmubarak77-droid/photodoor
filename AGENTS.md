@@ -28,7 +28,8 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 - `Sources/AI.swift` — Picsart API Platform client and model list with prices.
 - `Sources/Works.swift` — history of produced images and the spending counter.
 - `Sources/Server.swift`, `Web.swift`, `KeepAlive.swift` — a small HTTP server on port 8080 that lets the owner's
-  own laptop browse the phone's photos over home Wi-Fi (PIN 665858). It must keep working and has no screen in the app.
+  own laptop browse the phone's photos over home Wi-Fi (PIN 665858). It is OFF by default (`LaptopShare`) and turned on
+  from Settings, so iOS asks for local-network access only then. Never start the server or `KeepAlive` at launch.
 
 ## Picsart API
 - Local photos are first uploaded to `https://upload.picsart.com/v2/files` (multipart: `file`, `type=editing-temp`,

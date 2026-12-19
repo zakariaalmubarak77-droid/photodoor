@@ -6,12 +6,27 @@ final class KeepAlive {
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     private var configured = false
+    private var wanted = false
 
     private var format: AVAudioFormat {
         return AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!
     }
 
     func start() {
+        wanted = true
+        resume()
+    }
+
+    /// Stops the silent loop, so the app sleeps normally in the background.
+    func stop() {
+        wanted = false
+        player.stop()
+        if engine.isRunning { engine.stop() }
+        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+    }
+
+    private func resume() {
+        if !wanted { return }
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? session.setActive(true)
@@ -21,13 +36,13 @@ final class KeepAlive {
             engine.connect(player, to: engine.mainMixerNode, format: format)
             let nc = NotificationCenter.default
             nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] _ in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.start() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.resume() }
             }
             nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.start() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.resume() }
             }
             nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.start() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.resume() }
             }
         }
         play()

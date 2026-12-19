@@ -61,8 +61,6 @@ final class Model: ObservableObject {
         PhotoServer.shared.onRequest = { [weak self] in
             DispatchQueue.main.async { self?.hits += 1 }
         }
-        PhotoServer.shared.start()
-        KeepAlive.shared.start()
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.now = Date()
@@ -72,7 +70,25 @@ final class Model: ObservableObject {
 
     func refresh() {
         ip = localIP()
-        PhotoServer.shared.start()
+        LaptopShare.apply()
+    }
+}
+
+/// Showing the phone's photos to the owner's laptop. Off until the owner turns it on in Settings,
+/// so iOS asks for local-network access only then, not at first launch.
+enum LaptopShare {
+    static let key = "laptopShare"
+    static var isOn: Bool { UserDefaults.standard.bool(forKey: key) }
+
+    static func apply() {
+        if Shot.active { return }
+        if isOn {
+            PhotoServer.shared.start()
+            KeepAlive.shared.start()
+        } else {
+            PhotoServer.shared.stop()
+            KeepAlive.shared.stop()
+        }
     }
 }
 

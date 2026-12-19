@@ -63,6 +63,14 @@ final class PhotoServer {
         }
     }
 
+    func stop() {
+        lock.lock()
+        let l = listener
+        listener = nil
+        lock.unlock()
+        l?.cancel()
+    }
+
     // MARK: request reading
 
     private func read(_ c: NWConnection, _ buffer: Data) {
