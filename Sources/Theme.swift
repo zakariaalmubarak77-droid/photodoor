@@ -252,6 +252,7 @@ struct QuickTile: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(Theme.tile)
                 .frame(width: 74, height: 74)
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Theme.line, lineWidth: 1))
                 .overlay(
                     Image(systemName: icon)
                         .font(.system(size: 27, weight: .medium))
@@ -276,6 +277,7 @@ struct PreviewCard: View {
     var ratio: CGFloat = 1
     var fit = false
     var split = false
+    var badge = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -314,6 +316,14 @@ struct PreviewCard: View {
             .overlay(alignment: .bottomLeading) {
                 if !price.isEmpty {
                     PriceTag(text: price, onImage: true).padding(9)
+                } else if !badge.isEmpty {
+                    Text(badge)
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                        .frame(minWidth: 34, minHeight: 34)
+                        .background(Color.black.opacity(0.72))
+                        .clipShape(Circle())
+                        .padding(9)
                 }
             }
     }

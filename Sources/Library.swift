@@ -218,6 +218,8 @@ struct GridSource {
     let cell: (Int) -> AnyView
     let sections: () -> [MonthSection]
     let pick: (Int) -> Void
+    /// Full picture for one cell (used when several photos are chosen at once).
+    let load: (Int) async -> UIImage?
 
     static func mock(_ count: Int, pick: @escaping (UIImage) -> Void) -> GridSource {
         let a = min(7, count), b = min(19, count)
@@ -226,20 +228,23 @@ struct GridSource {
             if b > a { out.append(MonthSection(id: 2, title: "نوفمبر 2026", range: a..<b)) }
             if count > b { out.append(MonthSection(id: 3, title: "أكتوبر 2026", range: b..<count)) }
             return out
-        }, pick: { pick(Art.sample($0)) })
+        }, pick: { pick(Art.sample($0)) }, load: { Art.sample($0) })
     }
 }
 
 extension PhotoLib {
     func source(_ album: AlbumInfo?, pick: @escaping (PHAsset) -> Void) -> GridSource {
         let r = fetch(album)
-        return GridSource(token: (album?.id ?? "all") + "-\(version)-\(r.count)", count: r.count, cell: { AnyView(Thumb(asset: r.object(at: $0))) }, sections: { PhotoLib.sections(r) }, pick: { pick(r.object(at: $0)) })
+        return GridSource(token: (album?.id ?? "all") + "-\(version)-\(r.count)", count: r.count, cell: { AnyView(Thumb(asset: r.object(at: $0))) }, sections: { PhotoLib.sections(r) }, pick: { pick(r.object(at: $0)) }, load: { await PhotoLib.loadFull(r.object(at: $0), maxSide: 1600) })
     }
 }
 
 struct PhotoGrid: View {
     let source: GridSource
     var bottomPad: CGFloat = 30
+    /// When set, taps choose several photos (in order) instead of opening one.
+    var selected: [Int]? = nil
+    var onToggle: (Int) -> Void = { _ in }
     @State private var sections: [MonthSection] = []
     @State private var sectionsToken = ""
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 3)
@@ -304,11 +309,24 @@ struct PhotoGrid: View {
     @ViewBuilder
     private func cell(_ i: Int) -> some View {
         if i < source.count {
+            let order = selected?.firstIndex(of: i)
             source.cell(i)
+                .overlay(alignment: .topLeading) {
+                    if let order = order {
+                        Text(String(order + 1))
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+                            .frame(width: 26, height: 26)
+                            .background(Theme.accent)
+                            .clipShape(Circle())
+                            .padding(6)
+                    }
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.accent, lineWidth: order == nil ? 0 : 3))
                 .onTapGesture {
                     Haptic.tap()
-                    source.pick(i)
+                    if selected != nil { onToggle(i) } else { source.pick(i) }
                 }
         }
     }
@@ -516,6 +534,70 @@ struct PhotoPickerSheet: View {
         }
         .background(Theme.bg.ignoresSafeArea())
         .sheetStyle()
+    }
+}
+
+/// Choose several photos; they come back in the order they were tapped.
+struct MultiPickerSheet: View {
+    let title: String
+    let maxCount: Int
+    let onDone: ([UIImage]) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var lib = PhotoLib.shared
+    @State private var chosen: [Int] = Shot.active ? [0, 1, 4] : []
+    @State private var loading = false
+
+    private var source: GridSource {
+        if Shot.active { return .mock(36) { _ in } }
+        return lib.source(nil) { _ in }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SheetHeader(title: title, closeTitle: "إلغاء") { dismiss() }
+            Text("اختر من 2 إلى \(maxCount) صور بالترتيب اللي تبيه.")
+                .font(.system(size: 14))
+                .foregroundColor(Theme.sub)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Theme.pad)
+                .padding(.bottom, 4)
+            AccessGate {
+                PhotoGrid(source: source, bottomPad: 100, selected: chosen) { i in
+                    if let at = chosen.firstIndex(of: i) {
+                        chosen.remove(at: at)
+                    } else if chosen.count < maxCount {
+                        chosen.append(i)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .overlay(alignment: .bottom) {
+            PrimaryButton(title: loading ? "تحميل…" : "التالي (\(chosen.count))", icon: "arrow.backward") { finish() }
+                .disabled(chosen.count < 2 || loading)
+                .opacity(chosen.count < 2 ? 0.45 : 1)
+                .padding(.horizontal, 60)
+                .padding(.bottom, 14)
+        }
+        .background(Theme.bg.ignoresSafeArea())
+        .sheetStyle()
+    }
+
+    private func finish() {
+        let src = source
+        let list = chosen
+        loading = true
+        Task {
+            var out: [UIImage] = []
+            for i in list where i < src.count {
+                if let img = await src.load(i) { out.append(img) }
+            }
+            loading = false
+            if out.count >= 2 {
+                dismiss()
+                onDone(out)
+            }
+        }
     }
 }
 

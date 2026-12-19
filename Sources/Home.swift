@@ -44,6 +44,7 @@ struct LocalTool: Identifiable, Hashable {
     static let all: [LocalTool] = [
         LocalTool(id: "adjust", title: "ضبط", icon: "slider.horizontal.3"),
         LocalTool(id: "filters", title: "فلاتر", icon: "camera.filters"),
+        LocalTool(id: "effects", title: "تأثيرات", icon: "wand.and.rays"),
         LocalTool(id: "crop", title: "قص", icon: "crop.rotate"),
         LocalTool(id: "background", title: "الخلفية", icon: "person.crop.rectangle"),
         LocalTool(id: "text", title: "نص", icon: "textformat"),
@@ -82,7 +83,14 @@ struct Launch: Identifiable {
     let start: String
     var split = false
     var fit = false
+    /// Small number shown on the picture ("17 inside").
+    var badge = ""
     let art: () -> UIImage
+}
+
+struct CollageInput: Identifiable {
+    let id = UUID()
+    let images: [UIImage]
 }
 
 struct CatalogSection: Identifiable {
@@ -102,13 +110,46 @@ enum Catalog {
         return out
     }()
 
-    static let quick: [Launch] = LocalTool.all.map { t in
+    static let quick: [Launch] = [
+        Launch(id: "camera", title: "كاميرا", icon: "camera", price: free, start: "camera", art: { Art.baseSquare }),
+        Launch(id: "collage", title: "كولاج", icon: "rectangle.3.group", price: free, start: "collage", art: { Art.collage })
+    ] + LocalTool.all.map { t in
         Launch(id: "tool-" + t.id, title: t.title, icon: t.icon, price: free, start: "panel:" + t.id, art: { Art.baseSquare })
     }
 
-    static let colors = CatalogSection(id: "colors", title: "خلفيات بألوان جاهزة", items: Palette.names.indices.map { i in
-        Launch(id: "color-\(i)", title: "خلفية " + Palette.names[i], icon: "paintpalette", price: free, start: "bgcolor:\(i)", art: { Art.onColor(i) })
-    })
+    /// Ready backgrounds of one kind. canvas: true = an empty page to draw on, false = behind the photo's subject.
+    static func backdrops(_ group: Int, canvas: Bool) -> CatalogSection {
+        let titles = canvas ? ["ارسم على لون", "ارسم على تدرّج", "ارسم على نقش"] : ["خلفيات ملوّنة", "خلفيات متدرّجة", "خلفيات بنقوش"]
+        return CatalogSection(id: (canvas ? "draw-" : "bg-") + String(group), title: titles[group], items: Backdrop.list(group).map { b in
+            Launch(id: (canvas ? "draw-" : "bg-") + b.id, title: b.title, icon: canvas ? "pencil.tip" : "paintpalette", price: free, start: (canvas ? "canvas:" : "backdrop:") + b.id, art: { canvas ? Art.swatch(b) : Art.onBackdrop(b) })
+        })
+    }
+
+    private static func groups(canvas: Bool) -> [Launch] {
+        (0..<3).map { g in
+            Launch(id: (canvas ? "grp-draw-" : "grp-bg-") + String(g), title: Backdrop.groupTitles[g], icon: "square.grid.2x2", price: "", start: "catalog:" + (canvas ? "draw-" : "bg-") + String(g), badge: String(Backdrop.list(g).count), art: { Art.mosaic(g) })
+        }
+    }
+
+    static let backgrounds = CatalogSection(id: "backgrounds", title: "خلفيات جاهزة", items: [
+        Launch(id: "bg-clear", title: "شفافة", icon: "scissors", price: free, start: "bgop:cut", art: { Art.cutout })
+    ] + groups(canvas: false))
+
+    static let drawOn = CatalogSection(id: "drawon", title: "ارسم على خلفية", items: groups(canvas: true))
+
+    static let sizes: [Launch] = [
+        Launch(id: "size-square", title: "مربع 1:1", icon: "square", price: free, start: "canvas:s0:1080x1080", art: { Art.baseSquare }),
+        Launch(id: "size-story", title: "قصة 9:16", icon: "rectangle.portrait", price: free, start: "canvas:s0:1080x1920", art: { Art.baseSquare }),
+        Launch(id: "size-post", title: "منشور 4:5", icon: "rectangle.portrait", price: free, start: "canvas:s0:1080x1350", art: { Art.baseSquare }),
+        Launch(id: "size-cover", title: "غلاف 16:9", icon: "rectangle", price: free, start: "canvas:s0:1920x1080", art: { Art.baseSquare }),
+        Launch(id: "size-a4", title: "ورقة A4", icon: "doc", price: free, start: "canvas:s0:1240x1754", art: { Art.baseSquare })
+    ]
+
+    static let drawStart: [Launch] = [
+        Launch(id: "draw-new", title: "رسم جديد", icon: "plus", price: free, start: "canvas:s0", art: { Art.baseSquare }),
+        Launch(id: "draw-photo", title: "على صورة", icon: "photo", price: free, start: "panel:draw", art: { Art.baseSquare }),
+        Launch(id: "draw-text", title: "بطاقة نص", icon: "textformat", price: free, start: "canvas:g3", art: { Art.baseSquare })
+    ]
 
     static let cutouts = CatalogSection(id: "cutouts", title: "إزالة الخلفية", items: [
         Launch(id: "cut-local", title: "إزالة على الهاتف", icon: "scissors", price: free, start: "bgop:cut", art: { Art.cutout }),
@@ -125,8 +166,15 @@ enum Catalog {
         Launch(id: "filter-" + p.id, title: p.title, icon: "camera.filters", price: free, start: "filter:" + p.id, art: { Art.filter(p.id) })
     })
 
-    static let sections: [CatalogSection] = [colors, cutouts, frames, filters]
-    static let everything: [Launch] = ai + quick + colors.items + cutouts.items + frames.items + filters.items
+    static let effects = CatalogSection(id: "effects", title: "تأثيرات", items: FX.effects.map { p in
+        Launch(id: "effect-" + p.id, title: p.title, icon: "wand.and.rays", price: free, start: "effect:" + p.id, art: { Art.filter(p.id) })
+    })
+
+    static let sections: [CatalogSection] = [backgrounds, cutouts, effects, frames, filters]
+    private static let hidden: [CatalogSection] = (0..<3).map { backdrops($0, canvas: false) } + (0..<3).map { backdrops($0, canvas: true) } + [drawOn]
+    static func find(_ id: String) -> CatalogSection? { (sections + hidden).first { $0.id == id } }
+    static let everything: [Launch] = ai + quick + sizes + cutouts.items + effects.items + frames.items + filters.items
+        + backdrops(0, canvas: false).items + backdrops(1, canvas: false).items + backdrops(2, canvas: false).items
 }
 
 // MARK: - Home
@@ -142,9 +190,9 @@ struct HomeScreen: View {
         VStack(spacing: 0) {
             ScreenHeader(title: "PhotoDoor") {
                 HeaderIcon(icon: "magnifyingglass", label: "بحث") { app.showSearch = true }
-                HeaderIcon(icon: "creditcard", label: "المصروف") { app.home(2) }
+                HeaderIcon(icon: "creditcard", label: "المصروف") { app.home(3) }
             }
-            TextTabs(titles: ["صور", "ذكاء اصطناعي", "أعمالي"], selection: $app.homeTab)
+            TextTabs(titles: ["صور", "ذكاء اصطناعي", "رسم", "أعمالي"], selection: $app.homeTab)
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     page
@@ -170,7 +218,8 @@ struct HomeScreen: View {
     private var page: some View {
         switch app.homeTab {
         case 1: aiTab
-        case 2: WorksContent()
+        case 2: drawTab
+        case 3: WorksContent()
         default: photosTab
         }
     }
@@ -196,7 +245,7 @@ struct HomeScreen: View {
 
     private var recentWorks: some View {
         VStack(spacing: 14) {
-            SectionHeader(title: "آخر أعمالي", more: "المزيد") { app.home(2) }
+            SectionHeader(title: "آخر أعمالي", more: "المزيد") { app.home(3) }
             HRow {
                 ForEach(works.items.prefix(12)) { item in
                     Button {
@@ -271,9 +320,46 @@ struct HomeScreen: View {
             HRow {
                 ForEach(section.items) { item in
                     Button { app.launch(item) } label: {
-                        PreviewCard(image: item.art(), title: item.title, price: item.price, width: 150, fit: item.fit, split: item.split)
+                        PreviewCard(image: item.art(), title: item.title, price: item.price, width: 150, fit: item.fit, split: item.split, badge: item.badge)
                     }
                     .buttonStyle(PressStyle())
+                }
+            }
+        }
+    }
+
+    // MARK: draw tab
+
+    private var drawTab: some View {
+        VStack(spacing: 30) {
+            tileRow("مقاسات جاهزة", Catalog.sizes)
+            tileRow("الرسم", Catalog.drawStart)
+            VStack(spacing: 14) {
+                SectionHeader(title: Catalog.drawOn.title)
+                HRow {
+                    ForEach(Catalog.drawOn.items) { item in
+                        Button { app.launch(item) } label: {
+                            PreviewCard(image: item.art(), title: item.title, width: 150, badge: item.badge)
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+            }
+            Text("تفتح صفحة فارغة في المحرّر: ارسم، أضف نصاً، ثم احفظ.")
+                .font(.system(size: 14))
+                .foregroundColor(Theme.sub)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Theme.pad)
+        }
+    }
+
+    private func tileRow(_ title: String, _ items: [Launch]) -> some View {
+        VStack(spacing: 14) {
+            SectionHeader(title: title)
+            HRow(spacing: 10) {
+                ForEach(items) { item in
+                    Button { app.launch(item) } label: { QuickTile(icon: item.icon, title: item.title) }
+                        .buttonStyle(PressStyle())
                 }
             }
         }
@@ -347,14 +433,17 @@ struct NewSheet: View {
             SheetHeader(title: "جديد") { dismiss() }
             VStack(spacing: 12) {
                 row("photo.fill", "صورة من هاتفي", "اختر صورة وابدأ التعديل", "") { app.pick() }
+                row("camera.fill", "كاميرا", "صوّر الآن وعدّل مباشرة", "") { app.launch(Catalog.quick[0]) }
+                row("rectangle.3.group.fill", "كولاج", "اجمع عدة صور في صورة واحدة", "") { app.launch(Catalog.quick[1]) }
+                row("pencil.tip", "رسم جديد", "صفحة فارغة ترسم وتكتب عليها", "") { app.home(2) }
                 row("wand.and.stars", "توليد صورة بالذكاء", "اكتب وصفاً والذكاء يرسمها", "من $0.0002") { app.go(2) }
-                row("square.stack.3d.up.fill", "من أعمالي", "كمّل على صورة عدّلتها سابقاً", "") { app.home(2) }
+                row("square.stack.3d.up.fill", "من أعمالي", "كمّل على صورة عدّلتها سابقاً", "") { app.home(3) }
             }
             .padding(.horizontal, Theme.pad)
             Spacer(minLength: 0)
         }
         .background(Theme.bg.ignoresSafeArea())
-        .presentationDetents([.height(380)])
+        .presentationDetents([.height(610), .large])
     }
 
     private func row(_ icon: String, _ title: String, _ text: String, _ price: String, _ run: @escaping () -> Void) -> some View {
@@ -462,7 +551,7 @@ struct CatalogScreen: View {
                             dismiss()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { app.launch(item) }
                         } label: {
-                            PreviewCard(image: item.art(), title: item.title, price: item.price, fit: item.fit, split: item.split)
+                            PreviewCard(image: item.art(), title: item.title, price: item.price, fit: item.fit, split: item.split, badge: item.badge)
                         }
                         .buttonStyle(PressStyle())
                     }
@@ -493,7 +582,7 @@ struct SettingsScreen: View {
                     keyCard
                     spendCard
                     lookCard
-                    Text("PhotoDoor 6.0")
+                    Text("PhotoDoor 7.0")
                         .font(.footnote)
                         .foregroundColor(Theme.sub)
                         .padding(.top, 4)
@@ -784,5 +873,127 @@ struct ModelRow: View {
         }
         .padding(.vertical, 6)
         .contentShape(Rectangle())
+    }
+}
+
+// MARK: - Camera
+
+struct CameraPicker: UIViewControllerRepresentable {
+    let onImage: (UIImage) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let p = UIImagePickerController()
+        p.sourceType = UIImagePickerController.isSourceTypeAvailable(.camera) ? .camera : .photoLibrary
+        p.delegate = context.coordinator
+        return p
+    }
+
+    func updateUIViewController(_ vc: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let parent: CameraPicker
+        init(_ parent: CameraPicker) { self.parent = parent }
+
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            let image = info[.originalImage] as? UIImage
+            parent.dismiss()
+            if let image = image { parent.onImage(image) }
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.dismiss()
+        }
+    }
+}
+
+// MARK: - Collage
+
+struct CollageScreen: View {
+    let input: CollageInput
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var layout = 0
+    @State private var ratio = 0
+    @State private var gap = 1
+    @State private var preview: UIImage?
+    @State private var busy = false
+    private let layouts = ["شبكة", "جنب بعض", "فوق بعض"]
+    private let ratios: [(String, CGFloat)] = [("1:1", 1), ("4:5", 0.8), ("9:16", 0.5625), ("16:9", 1.7778)]
+    private let gaps = ["بدون", "أبيض", "أسود"]
+
+    private var key: String { "\(layout)-\(ratio)-\(gap)" }
+
+    private func make(_ long: CGFloat) async -> UIImage {
+        let images = input.images
+        let l = layout, r = ratios[ratio].1, g = gap
+        return await Task.detached(priority: .userInitiated) {
+            FX.collage(images, layout: l, ratio: r, gap: g == 0 ? 0 : 0.012, color: g == 2 ? .black : .white, long: long)
+        }.value
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SheetHeader(title: "كولاج") { dismiss() }
+            ZStack {
+                Theme.tile
+                if let preview = preview {
+                    Image(uiImage: preview)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(14)
+                } else {
+                    ProgressView().tint(Theme.accent)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            .padding(.horizontal, Theme.pad)
+            .frame(maxHeight: .infinity)
+            VStack(alignment: .leading, spacing: 12) {
+                option("الشكل", layouts, $layout)
+                option("المقاس", ratios.map { $0.0 }, $ratio)
+                option("الفواصل", gaps, $gap)
+                PrimaryButton(title: "فتح في المحرّر", icon: "slider.horizontal.3") {
+                    if busy { return }
+                    busy = true
+                    Task {
+                        let img = await make(2400)
+                        busy = false
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { app.edit(image: img) }
+                    }
+                }
+                .padding(.top, 4)
+            }
+            .padding(.horizontal, Theme.pad)
+            .padding(.top, 16)
+            .padding(.bottom, 16)
+        }
+        .background(Theme.bg.ignoresSafeArea())
+        .task(id: key) { preview = await make(900) }
+    }
+
+    private func option(_ title: String, _ items: [String], _ selection: Binding<Int>) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundColor(Theme.text)
+                .frame(width: 64, alignment: .leading)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(items.indices, id: \.self) { i in
+                        Button {
+                            Haptic.pick()
+                            selection.wrappedValue = i
+                        } label: {
+                            Chip(title: items[i], selected: selection.wrappedValue == i)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
     }
 }

@@ -46,7 +46,7 @@ jobs:
           xcrun simctl privacy "$UDID" grant all com.zakaria.photodoor || true
           xcrun simctl privacy "$UDID" grant photos com.zakaria.photodoor || true
           mkdir shots
-          for s in home home-2 home-3 home-ai works library albums picker generate settings new search catalog editor-ai editor-adjust editor-text editor-frame start-frame:status home-dark home-2-dark home-ai-dark works-dark library-dark albums-dark settings-dark generate-dark new-dark search-dark catalog-dark; do
+          for s in home home-2 home-3 home-ai home-draw works library albums picker multipick collage generate settings new search catalog catalog-bg editor-ai editor-effects editor-background editor-draw start-effect:CIComicEffect canvas home-dark home-draw-dark collage-dark new-dark catalog-bg-dark; do
             xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
             xcrun simctl launch "$UDID" com.zakaria.photodoor -shot $s
             sleep 6

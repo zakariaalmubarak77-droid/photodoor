@@ -328,6 +328,39 @@ enum Art {
         cached("filter-" + id) { FX.filtered(baseSquare, preset: id) }
     }
 
+    static func swatch(_ b: Backdrop) -> UIImage {
+        cached("swatch-" + b.id) { b.render(square) }
+    }
+
+    static func onBackdrop(_ b: Backdrop) -> UIImage {
+        cached("onback-" + b.id) {
+            let back = b.render(square)
+            let dark = ["s1", "s11", "g4", "p6"].contains(b.id)
+            return canvas(square) { c in
+                back.draw(in: CGRect(origin: .zero, size: square))
+                drawPerson(c, square, Person(shirt: dark ? 0xF4F4F6 : 0x24242C))
+            }
+        }
+    }
+
+    /// Four backgrounds in one tile, for the "N more inside" cards.
+    static func mosaic(_ group: Int) -> UIImage {
+        cached("mosaic-\(group)") {
+            let list = Backdrop.list(group)
+            let picks = group == 0 ? [4, 10, 6, 13] : [0, 1, 2, 3]
+            let half = CGSize(width: square.width / 2, height: square.height / 2)
+            return canvas(square) { _ in
+                for (i, p) in picks.enumerated() where p < list.count {
+                    list[p].render(square).draw(in: CGRect(x: CGFloat(i % 2) * half.width, y: CGFloat(i / 2) * half.height, width: half.width, height: half.height))
+                }
+            }
+        }
+    }
+
+    static var collage: UIImage {
+        cached("collage") { FX.collage((0..<4).map { sample($0) }, layout: 0, ratio: 1, gap: 0.02, color: .white, long: 360) }
+    }
+
     /// Stand-in photos (screenshots on the simulator only).
     static func sample(_ i: Int) -> UIImage {
         let k = ((i % 12) + 12) % 12

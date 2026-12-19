@@ -40,7 +40,9 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 ## Design
 - Light, white, roomy; a single accent colour; tiles `#F4F4F6`; corners 20. Dark mode must keep working (Settings ← المظهر).
 - The editor is always dark around the photo.
-- Home cards open the editor through a start code (`panel:`, `ai:`, `frame:`, `filter:`, `bgcolor:`, `bgop:`), see `EditorView.loadImage`.
+- Home cards open the editor through a start code (`panel:`, `ai:`, `frame:`, `filter:`, `effect:`, `backdrop:`, `bgop:`),
+  see `EditorView.loadImage`. Other codes (`camera`, `collage`, `catalog:<section>`, `canvas:<backdrop>[:WxH]`) are handled in `AppState.launch`.
+- Ready backgrounds (`Backdrop` in `Filters.swift`), effects (`FX.effects`) and the collage maker (`FX.collage`) run on the phone, free.
 
 ## Rules
 - Keep Arabic text and RTL layout. Month names: يناير … ديسمبر.

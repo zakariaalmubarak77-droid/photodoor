@@ -236,6 +236,7 @@ struct EditorCategory: Identifiable {
         EditorCategory(id: "ai", title: "ذكاء", icon: "sparkles"),
         EditorCategory(id: "adjust", title: "ضبط", icon: "slider.horizontal.3"),
         EditorCategory(id: "filters", title: "فلاتر", icon: "camera.filters"),
+        EditorCategory(id: "effects", title: "تأثيرات", icon: "wand.and.rays"),
         EditorCategory(id: "crop", title: "قص", icon: "crop.rotate"),
         EditorCategory(id: "background", title: "الخلفية", icon: "person.crop.rectangle"),
         EditorCategory(id: "text", title: "نص", icon: "textformat"),
@@ -524,7 +525,8 @@ struct EditorView: View {
     private var panel: some View {
         switch category {
         case "adjust": adjustPanel
-        case "filters": filtersPanel
+        case "filters": presetPanel(FX.presets, "فلتر…")
+        case "effects": presetPanel(FX.effects, "تأثير…")
         case "crop": cropPanel
         case "background": backgroundPanel
         case "text": textPanel
@@ -616,11 +618,11 @@ struct EditorView: View {
         .opacity(enabled ? 1 : 0.4)
     }
 
-    private var filtersPanel: some View {
+    private func presetPanel(_ list: [FX.Preset], _ busyTitle: String) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
-                ForEach(FX.presets) { p in
-                    Button { runLocal("فلتر…") { FX.filtered($0, preset: p.id) } } label: {
+                ForEach(list) { p in
+                    Button { runLocal(busyTitle) { FX.filtered($0, preset: p.id) } } label: {
                         VStack(spacing: 6) {
                             ZStack {
                                 Theme.tile2
@@ -662,13 +664,16 @@ struct EditorView: View {
             HStack(spacing: 8) {
                 pill("إزالة", "scissors") { runLocalThrowing("إزالة الخلفية…") { try FX.cutout($0) } }
                 pill("تمويه الخلفية", "camera.aperture") { runLocalThrowing("تمويه الخلفية…") { try FX.blurredBackground($0) } }
-                ForEach(0..<Palette.colors.count, id: \.self) { i in
-                    Button { colorBackground(Palette.colors[i]) } label: {
-                        Circle()
-                            .fill(Color(Palette.colors[i]))
-                            .frame(width: 34, height: 34)
+                ForEach(Backdrop.all) { b in
+                    Button { applyBackdrop(b) } label: {
+                        Image(uiImage: Art.swatch(b))
+                            .resizable()
+                            .frame(width: 36, height: 36)
+                            .clipShape(Circle())
                             .overlay(Circle().stroke(Color.white.opacity(0.4), lineWidth: 1))
                     }
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel(b.title)
                 }
             }
             .padding(.horizontal, 12)
@@ -676,11 +681,10 @@ struct EditorView: View {
         }
     }
 
-    private func colorBackground(_ color: UIColor) {
+    private func applyBackdrop(_ b: Backdrop) {
         runLocalThrowing("تغيير الخلفية…") { img in
-            if FX.hasAlpha(img) { return FX.onColor(img, color: color) }
-            let cut = try FX.cutout(img)
-            return FX.onColor(cut, color: color)
+            let cut = FX.hasAlpha(img) ? img : try FX.cutout(img)
+            return FX.onBackdrop(cut, b)
         }
     }
 
@@ -814,9 +818,13 @@ struct EditorView: View {
             let id = String(start.dropFirst(7))
             select("filters")
             runLocal("فلتر…") { FX.filtered($0, preset: id) }
-        } else if start.hasPrefix("bgcolor:"), let i = Int(start.dropFirst(8)), Palette.colors.indices.contains(i) {
+        } else if start.hasPrefix("effect:") {
+            let id = String(start.dropFirst(7))
+            select("effects")
+            runLocal("تأثير…") { FX.filtered($0, preset: id) }
+        } else if start.hasPrefix("backdrop:"), let b = Backdrop.find(String(start.dropFirst(9))) {
             select("background")
-            colorBackground(Palette.colors[i])
+            applyBackdrop(b)
         } else if start == "bgop:cut" {
             select("background")
             runLocalThrowing("إزالة الخلفية…") { try FX.cutout($0) }
@@ -865,13 +873,14 @@ struct EditorView: View {
                 previewBase = b
             }
         }
-        if category == "filters" {
+        if category == "filters" || category == "effects" {
+            let list = category == "effects" ? FX.effects : FX.presets
             filterThumbs = [:]
             Task {
                 let thumbs: [String: UIImage] = await Task.detached(priority: .userInitiated) {
                     let small = FX.resized(c, maxSide: 180)
                     var out: [String: UIImage] = [:]
-                    for p in FX.presets { out[p.id] = FX.filtered(small, preset: p.id) }
+                    for p in list { out[p.id] = FX.filtered(small, preset: p.id) }
                     return out
                 }.value
                 filterThumbs = thumbs

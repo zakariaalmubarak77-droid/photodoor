@@ -88,13 +88,18 @@ struct EditorRequest: Identifiable {
 final class AppState: ObservableObject {
     /// Bottom bar: 0 home, 1 library, 2 text-to-image, 3 settings.
     @Published var tab = 0
-    /// Tabs at the top of the home screen: 0 photos, 1 AI, 2 my works.
+    /// Tabs at the top of the home screen: 0 photos, 1 AI, 2 draw, 3 my works.
     @Published var homeTab = 0
     @Published var editor: EditorRequest?
     @Published var showPicker = false
     @Published var showNew = false
     @Published var showSearch = false
     @Published var catalog: CatalogSection?
+    @Published var showCamera = false
+    @Published var showMulti = false
+    @Published var collage: CollageInput?
+    @Published var notice = ""
+    @Published var showNotice = false
     var pickerStart = ""
 
     func go(_ t: Int) {
@@ -115,7 +120,37 @@ final class AppState: ObservableObject {
     }
 
     func launch(_ item: Launch) {
-        if item.start == "generate" { go(2) } else { pick(start: item.start) }
+        let s = item.start
+        if s == "generate" {
+            go(2)
+        } else if s == "camera" {
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                showCamera = true
+            } else {
+                notice = "الكاميرا غير متوفرة على هذا الجهاز."
+                showNotice = true
+            }
+        } else if s == "collage" {
+            showMulti = true
+        } else if s.hasPrefix("catalog:") {
+            catalog = Catalog.find(String(s.dropFirst(8)))
+        } else if s.hasPrefix("canvas:") {
+            newCanvas(String(s.dropFirst(7)))
+        } else {
+            pick(start: s)
+        }
+    }
+
+    /// code: "<backdrop id>" or "<backdrop id>:<width>x<height>". Opens an empty page in the editor, ready to draw.
+    func newCanvas(_ code: String) {
+        let parts = code.split(separator: ":")
+        guard let first = parts.first, let back = Backdrop.find(String(first)) else { return }
+        var size = CGSize(width: 1080, height: 1080)
+        if parts.count > 1 {
+            let wh = parts[1].split(separator: "x").compactMap { Double($0) }
+            if wh.count == 2, wh[0] >= 100, wh[1] >= 100 { size = CGSize(width: wh[0], height: wh[1]) }
+        }
+        edit(image: back.render(size), start: "panel:draw")
     }
 
     func edit(asset: PHAsset, start: String = "") {
@@ -161,6 +196,13 @@ struct RootView: View {
             LibraryScreen().shown(app.tab == 1)
             GenerateScreen().shown(app.tab == 2)
             SettingsScreen().shown(app.tab == 3)
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                LinearGradient(stops: [.init(color: Theme.bg.opacity(0), location: 0), .init(color: Theme.bg.opacity(0.92), location: 0.5), .init(color: Theme.bg, location: 1)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: app.tab == 0 ? 230 : 160)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
             VStack(spacing: 12) {
                 Spacer(minLength: 0)
                 if app.tab == 0 {
@@ -170,12 +212,6 @@ struct RootView: View {
                 BottomBar()
             }
             .padding(.bottom, 4)
-            .background(alignment: .bottom) {
-                LinearGradient(stops: [.init(color: Theme.bg.opacity(0), location: 0), .init(color: Theme.bg.opacity(0.92), location: 0.55), .init(color: Theme.bg, location: 1)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: app.tab == 0 ? 200 : 130)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-            }
             .ignoresSafeArea(.keyboard, edges: .bottom)
         }
         .tint(Theme.accent)
@@ -203,6 +239,27 @@ struct RootView: View {
         }
         .sheet(item: $app.catalog) { section in
             CatalogScreen(section: section).environmentObject(app).sheetStyle()
+        }
+        .sheet(isPresented: $app.showMulti) {
+            MultiPickerSheet(title: "اختر صور الكولاج", maxCount: 6) { images in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    app.collage = CollageInput(images: images)
+                }
+            }
+        }
+        .sheet(item: $app.collage) { input in
+            CollageScreen(input: input).environmentObject(app).sheetStyle()
+        }
+        .fullScreenCover(isPresented: $app.showCamera) {
+            CameraPicker { image in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { app.edit(image: image) }
+            }
+            .ignoresSafeArea()
+        }
+        .alert("تنبيه", isPresented: $app.showNotice) {
+            Button("حسناً", role: .cancel) {}
+        } message: {
+            Text(app.notice)
         }
         .onAppear {
             if Shot.active {
@@ -233,7 +290,12 @@ struct RootView: View {
         }
         switch name {
         case "home-ai": app.homeTab = 1
-        case "works": app.homeTab = 2
+        case "home-draw": app.homeTab = 2
+        case "works": app.homeTab = 3
+        case "canvas": later { app.newCanvas("p0:1080x1350") }
+        case "multipick": later { app.showMulti = true }
+        case "collage": later { app.collage = CollageInput(images: (0..<5).map { Art.sample($0 * 2) }) }
+        case "catalog-bg": later { app.catalog = Catalog.backdrops(0, canvas: false) }
         case "library", "albums": app.tab = 1
         case "generate": app.tab = 2
         case "settings": app.tab = 3
@@ -269,7 +331,7 @@ struct StartButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 9) {
-                Image(systemName: "photo.fill").font(.system(size: 17, weight: .semibold))
+                Image(systemName: "plus").font(.system(size: 18, weight: .bold))
                 Text("ابدأ بصورة").font(.system(size: 18, weight: .bold))
             }
             .foregroundColor(.white)
