@@ -90,9 +90,66 @@ final class PicsartClient {
         guard let jpeg = prepared.jpegData(compressionQuality: 0.9) else {
             throw AIError("تعذّر تجهيز الصورة.")
         }
-        let dataURI = "data:image/jpeg;base64," + jpeg.base64EncodedString()
 
-        var inner: [String: Any] = ["imageUrls": [dataURI]]
+        var trace: [String] = []
+        var sources: [String] = []
+
+        // 1) Upload the photo to Picsart's own file host and use the returned link.
+        progress("رفع الصورة إلى Picsart…")
+        do {
+            let link = try await upload(jpeg, key: key)
+            sources.append(link)
+            trace.append("الرفع: نجح")
+        } catch {
+            trace.append("الرفع: " + error.localizedDescription)
+        }
+
+        // 2) Fallback: send a smaller copy inside the request itself.
+        if let small = FX.resized(image, maxSide: 1280).jpegData(compressionQuality: 0.8) {
+            sources.append("data:image/jpeg;base64," + small.base64EncodedString())
+        }
+
+        for (i, src) in sources.enumerated() {
+            let viaLink = src.hasPrefix("http")
+            do {
+                return try await generate(model: model, source: src, prompt: prompt, key: key, progress: progress)
+            } catch {
+                trace.append((viaLink ? "التعديل برابط: " : "التعديل بدون رابط: ") + error.localizedDescription)
+                if i == sources.count - 1 { break }
+            }
+        }
+        throw AIError(trace.joined(separator: "\n\n"))
+    }
+
+    private func upload(_ jpeg: Data, key: String) async throws -> String {
+        let boundary = "pd-" + UUID().uuidString
+        var req = URLRequest(url: URL(string: "https://upload.picsart.com/v2/files")!)
+        req.httpMethod = "POST"
+        req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        req.setValue("multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
+        req.setValue("api", forHTTPHeaderField: "platform")
+        req.setValue("sdk", forHTTPHeaderField: "X-Touchpoint")
+        var body = Data()
+        func add(_ text: String) { body.append(Data(text.utf8)) }
+        add("--" + boundary + "\r\nContent-Disposition: form-data; name=\"type\"\r\n\r\nediting-temp\r\n")
+        add("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n")
+        body.append(jpeg)
+        add("\r\n--" + boundary + "--\r\n")
+        req.httpBody = body
+        let j = try await send(req)
+        let candidates: [Any?] = [
+            (j["response"] as? [String: Any])?["url"],
+            j["url"],
+            (j["data"] as? [String: Any])?["url"]
+        ]
+        for c in candidates {
+            if let u = c as? String, u.hasPrefix("http") { return u }
+        }
+        throw AIError("لا يوجد رابط في رد الرفع: " + Self.message(j))
+    }
+
+    private func generate(model: AIModel, source: String, prompt: String?, key: String, progress: @escaping (String) -> Void) async throws -> AIResult {
+        var inner: [String: Any] = ["imageUrls": [source]]
         if let p = prompt?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
             inner["prompt"] = p
         }
@@ -104,9 +161,8 @@ final class PicsartClient {
         req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let first = try await send(req)
+        var json = try await send(req)
 
-        var json = first
         var credits = Self.credits(json)
         var taskID = Self.taskID(json)
         var tries = 0
@@ -118,13 +174,13 @@ final class PicsartClient {
             }
             let status = Self.status(json)
             if status == "FAILED" || status == "ERROR" || status == "CANCELED" || status == "CANCELLED" {
-                throw AIError("فشل التعديل عند Picsart: " + Self.message(json))
+                throw AIError("فشل عند Picsart: " + Self.message(json))
             }
             guard let id = taskID else {
-                throw AIError("رد غير مفهوم من Picsart: " + Self.message(json))
+                throw AIError("رد غير مفهوم: " + Self.message(json))
             }
             tries += 1
-            if tries > 90 { throw AIError("انتهى وقت الانتظار. جرّب مرة ثانية.") }
+            if tries > 90 { throw AIError("انتهى وقت الانتظار.") }
             progress("Picsart يعدّل الصورة… (\(tries * 2) ث)")
             try await Task.sleep(nanoseconds: 2_000_000_000)
             var poll = URLRequest(url: URL(string: base + "/" + id + "/result")!)

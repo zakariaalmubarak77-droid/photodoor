@@ -81,62 +81,13 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        TabView {
-            LibraryView()
-                .tabItem { Label("تعديل", systemImage: "wand.and.stars") }
-            ContentView()
-                .tabItem { Label("اللابتوب", systemImage: "laptopcomputer") }
-        }
+        LibraryView()
         .environmentObject(model)
         .environment(\.layoutDirection, .rightToLeft)
         .preferredColorScheme(.dark)
         .onAppear { model.boot() }
         .onChange(of: phase) { newPhase in
             if newPhase == .active { model.boot() }
-        }
-    }
-}
-
-struct ContentView: View {
-    @EnvironmentObject private var model: Model
-
-    private var clock: String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_GB")
-        f.dateFormat = "HH:mm"
-        return f.string(from: model.now)
-    }
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            VStack(spacing: 18) {
-                Spacer()
-                Text(clock)
-                    .font(.system(size: 96, weight: .thin, design: .rounded))
-                    .foregroundColor(.white)
-                    .minimumScaleFactor(0.5)
-                Spacer()
-                VStack(spacing: 8) {
-                    Text("افتح هذا العنوان في متصفح اللابتوب")
-                        .font(.footnote).foregroundColor(.gray)
-                    Text(model.ip.isEmpty ? "لا يوجد واي فاي" : "http://\(model.ip):\(String(PhotoServer.shared.port))")
-                        .font(.system(size: 22, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.green)
-                        .minimumScaleFactor(0.5)
-                        .lineLimit(1)
-                    Text("الرمز: \(PhotoServer.shared.pin)")
-                        .font(.system(size: 22, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.yellow)
-                    Text(model.photoStatus).font(.footnote).foregroundColor(.gray)
-                    Text("الطلبات: \(String(model.hits))").font(.footnote).foregroundColor(.gray)
-                    Toggle("إبقاء الشاشة مفتوحة", isOn: $model.keepScreenOn)
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 40)
-                }
-                .padding(.bottom, 30)
-            }
-            .padding()
         }
     }
 }

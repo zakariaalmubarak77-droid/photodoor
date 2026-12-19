@@ -14,13 +14,7 @@ final class PhotoServer {
     private var fetchCache: [String: PHFetchResult<PHAsset>] = [:]
     private var pending: [String: [(Bool) -> Void]] = [:]
 
-    let pin: String = {
-        let d = UserDefaults.standard
-        if let p = d.string(forKey: "pin"), p.count == 6 { return p }
-        let p = String(format: "%06d", Int.random(in: 0...999999))
-        d.set(p, forKey: "pin")
-        return p
-    }()
+    let pin: String = "665858"
 
     private lazy var cacheDir: URL = {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pdcache", isDirectory: true)
