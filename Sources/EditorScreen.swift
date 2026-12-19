@@ -83,7 +83,7 @@ struct PromptSheet: View {
                     if tool.needsSecondImage { secondCard }
                     promptCard
                     if tool.models.count > 1 { modelCard }
-                    PrimaryButton(title: "ابدأ  •  " + (tool.models.count > 1 ? model.price : tool.price), icon: "sparkles") {
+                    PrimaryButton(title: "ابدأ  •  " + ltr(tool.models.count > 1 ? model.price : tool.price), icon: "sparkles") {
                         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
                         let m = model
                         let s = second

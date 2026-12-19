@@ -9,15 +9,19 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 - `xcodebuild` makes an UNSIGNED build. Never add code signing, teams or provisioning.
 - The result is published to the `dist` branch as `PhotoDoor.ipa`. The owner installs it through an IPA-signing store.
 - The same workflow launches the app on an iOS simulator with `-shot <screen>` and saves screenshots to `dist/shots/`.
-  Use them to check your work. Photo-library screens cannot be captured there (system permission dialog).
+  Use them to check your work. Add `-dark` to a screen name for dark mode (`home-dark`). The simulator cannot grant
+  photo access, so in shot mode the library, albums and picker show drawn stand-in photos (`GridSource.mock`).
 - After every push, check that the workflow passed before telling the owner a version is ready.
 - Bump `CFBundleShortVersionString` / `CFBundleVersion` in `project.yml` for each version given to the owner.
 
 ## What is where
-- `Sources/App.swift` — app entry, tab bar, navigation state (`AppState`), screenshot hook (`Shot`).
-- `Sources/Theme.swift` — colours and shared UI pieces.
-- `Sources/Home.swift` — home screen, settings, text-to-image screen, tool catalogue (`AITool`, `LocalTool`).
+- `Sources/App.swift` — app entry, navigation state (`AppState`), floating bottom bar, screenshot hook (`Shot`).
+- `Sources/Theme.swift` — colours (light + dark, one accent `#B128C7`) and shared UI pieces.
+- `Sources/Art.swift` — preview pictures drawn in code (before/after cards, stand-in photos). No bundled images.
+- `Sources/Home.swift` — home screen (top tabs: photos, AI, my works), tool catalogue (`AITool`, `LocalTool`, `Catalog`),
+  search / new / see-all sheets, settings, text-to-image screen.
 - `Sources/Library.swift` — photo library, albums, month sections, photo picker.
+- `Sources/Assets.xcassets` — app icon only.
 - `Sources/EditorScreen.swift` — the editor (AI, adjust, filters, crop, background, text, draw, frame).
 - `Sources/Filters.swift` — on-device image tools (Core Image, Vision).
 - `Sources/AI.swift` — Picsart API Platform client and model list with prices.
@@ -32,6 +36,11 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 - Body shape: `{"params": {"model": "<id>", "params": {...}}}`. Cost comes back in `response.usage.credits` (USD).
 - Verified working: `picsart-sod-v8-2` (remove background). Others are wired from the official SDK types but not all were tested.
 - The API key is typed by the owner in Settings and kept in the Keychain. Never hard-code, log or commit a key.
+
+## Design
+- Light, white, roomy; a single accent colour; tiles `#F4F4F6`; corners 20. Dark mode must keep working (Settings ← المظهر).
+- The editor is always dark around the photo.
+- Home cards open the editor through a start code (`panel:`, `ai:`, `frame:`, `filter:`, `bgcolor:`, `bgop:`), see `EditorView.loadImage`.
 
 ## Rules
 - Keep Arabic text and RTL layout. Month names: يناير … ديسمبر.

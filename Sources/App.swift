@@ -170,6 +170,12 @@ struct RootView: View {
                 BottomBar()
             }
             .padding(.bottom, 4)
+            .background(alignment: .bottom) {
+                LinearGradient(stops: [.init(color: Theme.bg.opacity(0), location: 0), .init(color: Theme.bg.opacity(0.92), location: 0.55), .init(color: Theme.bg, location: 1)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: app.tab == 0 ? 200 : 130)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
             .ignoresSafeArea(.keyboard, edges: .bottom)
         }
         .tint(Theme.accent)
@@ -303,7 +309,7 @@ struct BottomBar: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 68)
-        .background(.ultraThinMaterial, in: Capsule())
+        .background(.regularMaterial, in: Capsule())
         .overlay(Capsule().stroke(Theme.line, lineWidth: 1))
         .shadow(color: Color.black.opacity(0.13), radius: 20, x: 0, y: 8)
         .padding(.horizontal, 22)

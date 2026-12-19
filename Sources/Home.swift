@@ -630,7 +630,7 @@ struct GenerateScreen: View {
                         if let result = result { resultCard(result) }
                         promptCard
                         modelCard
-                        PrimaryButton(title: "توليد  •  " + model.price, icon: "wand.and.stars") { generate() }
+                        PrimaryButton(title: "توليد  •  " + ltr(model.price), icon: "wand.and.stars") { generate() }
                             .disabled(busy)
                     }
                     .padding(.horizontal, Theme.pad)

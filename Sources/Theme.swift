@@ -232,14 +232,13 @@ struct PriceTag: View {
     private var free: Bool { text == "مجاني" }
 
     var body: some View {
-        Text(text)
+        Text(ltr(text))
             .font(.system(size: 11, weight: .bold, design: .rounded))
             .foregroundColor(free ? (onImage ? Color.black : Theme.sub) : Color.white)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(free ? (onImage ? Color.white.opacity(0.92) : Theme.tile2) : Theme.accent)
             .clipShape(Capsule())
-            .environment(\.layoutDirection, .leftToRight)
     }
 }
 
@@ -436,8 +435,14 @@ struct BusyOverlay: View {
     }
 }
 
+/// Keeps "$0.01" reading left-to-right when it sits inside Arabic text.
+func ltr(_ s: String) -> String {
+    guard let i = s.firstIndex(where: { $0 == "$" || $0 == "~" }) else { return s }
+    return String(s[..<i]) + "\u{2066}" + String(s[i...]) + "\u{2069}"
+}
+
 func money(_ value: Double) -> String {
-    if value == 0 { return "$0" }
-    if value < 0.01 { return String(format: "$%.4f", value) }
-    return String(format: "$%.2f", value)
+    if value == 0 { return ltr("$0") }
+    if value < 0.01 { return ltr(String(format: "$%.4f", value)) }
+    return ltr(String(format: "$%.2f", value))
 }
