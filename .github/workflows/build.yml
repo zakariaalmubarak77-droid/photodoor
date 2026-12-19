@@ -43,9 +43,10 @@ jobs:
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$APP"
-          xcrun simctl privacy "$UDID" grant photos com.zakaria.photodoor
+          xcrun simctl privacy "$UDID" grant all com.zakaria.photodoor || true
+          xcrun simctl privacy "$UDID" grant photos com.zakaria.photodoor || true
           mkdir shots
-          for s in home library albums works settings generate editor-ai editor-adjust editor-filters editor-crop editor-background editor-text editor-draw editor-frame; do
+          for s in home works settings generate editor-ai editor-adjust editor-filters editor-crop editor-background editor-text editor-draw editor-frame library albums; do
             xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
             xcrun simctl launch "$UDID" com.zakaria.photodoor -shot $s
             sleep 8

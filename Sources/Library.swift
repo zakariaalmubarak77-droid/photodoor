@@ -296,7 +296,7 @@ struct AccessGate<Content: View>: View {
             }
         }
         .onAppear {
-            if lib.access == .unknown { lib.request() }
+            if lib.access == .unknown && (!Shot.active || Shot.name == "library" || Shot.name == "albums") { lib.request() }
         }
     }
 }
