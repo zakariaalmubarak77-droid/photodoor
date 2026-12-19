@@ -22,6 +22,7 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   search / new / see-all sheets, settings, text-to-image screen.
 - `Sources/Library.swift` — photo library, albums, month sections, photo picker.
 - `Sources/Assets.xcassets` — app icon only.
+- `Sources/Chat.swift` — AI chat tab: type a request, it draws (no photo attached) or edits the attached photo, and each result becomes the photo for the next request.
 - `Sources/EditorScreen.swift` — the editor (AI, adjust, filters, crop, background, text, draw, frame).
 - `Sources/Filters.swift` — on-device image tools (Core Image, Vision).
 - `Sources/AI.swift` — Picsart API Platform client and model list with prices.
@@ -42,6 +43,7 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 - The editor is always dark around the photo.
 - Home cards open the editor through a start code (`panel:`, `ai:`, `frame:`, `filter:`, `effect:`, `backdrop:`, `bgop:`),
   see `EditorView.loadImage`. Other codes (`camera`, `collage`, `catalog:<section>`, `canvas:<backdrop>[:WxH]`) are handled in `AppState.launch`.
+- Filters and effects replace each other (`applyLook` in the editor keeps the photo as it was before any filter); they must never stack.
 - Ready backgrounds (`Backdrop` in `Filters.swift`), effects (`FX.effects`) and the collage maker (`FX.collage`) run on the phone, free.
 
 ## Rules

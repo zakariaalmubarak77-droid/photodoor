@@ -86,7 +86,7 @@ struct EditorRequest: Identifiable {
 }
 
 final class AppState: ObservableObject {
-    /// Bottom bar: 0 home, 1 library, 2 text-to-image, 3 settings.
+    /// Bottom bar: 0 home, 1 library, 2 AI chat, 3 settings.
     @Published var tab = 0
     /// Tabs at the top of the home screen: 0 photos, 1 AI, 2 draw, 3 my works.
     @Published var homeTab = 0
@@ -194,7 +194,7 @@ struct RootView: View {
             Theme.bg.ignoresSafeArea()
             HomeScreen().shown(app.tab == 0)
             LibraryScreen().shown(app.tab == 1)
-            GenerateScreen().shown(app.tab == 2)
+            ChatScreen().shown(app.tab == 2)
             SettingsScreen().shown(app.tab == 3)
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
@@ -224,7 +224,7 @@ struct RootView: View {
                 .environment(\.layoutDirection, .rightToLeft)
         }
         .sheet(isPresented: $app.showPicker) {
-            PhotoPickerSheet(title: "اختر صورة") { asset in
+            PhotoPickerSheet(title: "اختر صورة", start: app.pickerStart) { asset in
                 let start = app.pickerStart
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                     app.edit(asset: asset, start: start)
@@ -297,7 +297,9 @@ struct RootView: View {
         case "collage": later { app.collage = CollageInput(images: (0..<5).map { Art.sample($0 * 2) }) }
         case "catalog-bg": later { app.catalog = Catalog.backdrops(0, canvas: false) }
         case "library", "albums": app.tab = 1
-        case "generate": app.tab = 2
+        case "generate", "chat": app.tab = 2
+        case "picker-ai": later { app.pick(start: "ai:removebg") }
+        case "editor-filters": later { app.edit(image: Shot.sampleImage(), start: "filter:CIPhotoEffectNoir") }
         case "settings": app.tab = 3
         case "new": later { app.showNew = true }
         case "search": later { app.showSearch = true }
@@ -366,7 +368,7 @@ struct BottomBar: View {
             .buttonStyle(PressStyle())
             .frame(maxWidth: .infinity)
             .accessibilityLabel("جديد")
-            item(2, "wand.and.stars", "توليد صورة")
+            item(2, "bubble.left.and.text.bubble.right", "محادثة الذكاء")
             item(3, "gearshape", "الإعدادات")
         }
         .padding(.horizontal, 8)

@@ -273,6 +273,9 @@ struct EditorView: View {
     @State private var previewGen = 0
 
     @State private var filterThumbs: [String: UIImage] = [:]
+    // A filter/effect replaces the previous one instead of stacking on it.
+    @State private var lookBase: UIImage?
+    @State private var lookID = ""
 
     @State private var textValue = ""
     @State private var textPos = CGPoint(x: 0.5, y: 0.5)
@@ -621,8 +624,26 @@ struct EditorView: View {
     private func presetPanel(_ list: [FX.Preset], _ busyTitle: String) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
+                Button { applyLook("", busyTitle) } label: {
+                    VStack(spacing: 6) {
+                        ZStack {
+                            Theme.tile2
+                            Image(systemName: "circle.slash")
+                                .font(.system(size: 22))
+                                .foregroundColor(.white)
+                        }
+                        .frame(width: 68, height: 68)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(lookID.isEmpty ? Theme.accent : Color.clear, lineWidth: 3)
+                        )
+                        Text("بدون").font(.system(size: 11)).foregroundColor(.white)
+                    }
+                }
+                .buttonStyle(PressStyle())
                 ForEach(list) { p in
-                    Button { runLocal(busyTitle) { FX.filtered($0, preset: p.id) } } label: {
+                    Button { applyLook(p.id, busyTitle) } label: {
                         VStack(spacing: 6) {
                             ZStack {
                                 Theme.tile2
@@ -632,6 +653,10 @@ struct EditorView: View {
                             }
                             .frame(width: 68, height: 68)
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(lookID == p.id ? Theme.accent : Color.clear, lineWidth: 3)
+                            )
                             Text(p.title).font(.system(size: 11)).foregroundColor(.white)
                         }
                     }
@@ -639,6 +664,39 @@ struct EditorView: View {
                 }
             }
             .padding(.horizontal, 12)
+        }
+    }
+
+    /// Applies one filter/effect on the photo as it was before any filter, so choices replace each other.
+    private func applyLook(_ id: String, _ busyTitle: String) {
+        guard let c = current, !busy else { return }
+        let base = lookBase ?? c
+        if id.isEmpty || id == lookID {
+            if lookBase != nil {
+                current = base
+                if !history.isEmpty { history.removeLast() }
+                lookBase = nil
+                lookID = ""
+                preview = nil
+                note = ""
+            }
+            return
+        }
+        busy = true
+        busyText = busyTitle
+        note = ""
+        Task {
+            let out = await Task.detached(priority: .userInitiated) { FX.filtered(base, preset: id) }.value
+            busy = false
+            if lookBase == nil {
+                history.append(base)
+                if history.count > 6 { history.removeFirst() }
+                lookBase = base
+            }
+            current = out
+            lookID = id
+            preview = nil
+            unsaved = true
         }
     }
 
@@ -817,11 +875,11 @@ struct EditorView: View {
         } else if start.hasPrefix("filter:") {
             let id = String(start.dropFirst(7))
             select("filters")
-            runLocal("فلتر…") { FX.filtered($0, preset: id) }
+            applyLook(id, "فلتر…")
         } else if start.hasPrefix("effect:") {
             let id = String(start.dropFirst(7))
             select("effects")
-            runLocal("تأثير…") { FX.filtered($0, preset: id) }
+            applyLook(id, "تأثير…")
         } else if start.hasPrefix("backdrop:"), let b = Backdrop.find(String(start.dropFirst(9))) {
             select("background")
             applyBackdrop(b)
@@ -842,6 +900,8 @@ struct EditorView: View {
         current = img
         preview = nil
         unsaved = true
+        lookBase = nil
+        lookID = ""
         refreshDerived()
     }
 
@@ -850,6 +910,8 @@ struct EditorView: View {
         current = last
         preview = nil
         note = ""
+        lookBase = nil
+        lookID = ""
         refreshDerived()
     }
 
@@ -857,6 +919,8 @@ struct EditorView: View {
         if category == id { return }
         category = id
         preview = nil
+        lookBase = nil
+        lookID = ""
         adjust = FX.Adjust()
         strokes = []
         live = []

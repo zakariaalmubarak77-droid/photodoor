@@ -582,7 +582,7 @@ struct SettingsScreen: View {
                     keyCard
                     spendCard
                     lookCard
-                    Text("PhotoDoor 7.0")
+                    Text("PhotoDoor 8.0")
                         .font(.footnote)
                         .foregroundColor(Theme.sub)
                         .padding(.top, 4)

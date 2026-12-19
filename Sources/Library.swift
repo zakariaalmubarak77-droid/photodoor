@@ -512,21 +512,30 @@ struct AlbumScreen: View {
 
 struct PhotoPickerSheet: View {
     let title: String
+    /// Editor start code of the tool this photo is for ("ai:<id>" shows the tool and its price first).
+    var start: String = ""
     let onPick: (PHAsset) -> Void
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var lib = PhotoLib.shared
+    @State private var album: AlbumInfo?
 
     private var source: GridSource {
         if Shot.active { return .mock(36) { _ in dismiss() } }
-        return lib.source(nil) { a in
+        return lib.source(album) { a in
             dismiss()
             onPick(a)
         }
     }
 
+    private var tool: AITool? {
+        start.hasPrefix("ai:") ? AITool.find(String(start.dropFirst(3))) : nil
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            SheetHeader(title: title, closeTitle: "إلغاء") { dismiss() }
+            SheetHeader(title: tool?.title ?? title, closeTitle: "إلغاء") { dismiss() }
+            if let tool = tool { intro(tool) }
+            if !lib.albums.isEmpty && !Shot.active { albumChips }
             AccessGate {
                 PhotoGrid(source: source)
             }
@@ -534,6 +543,43 @@ struct PhotoPickerSheet: View {
         }
         .background(Theme.bg.ignoresSafeArea())
         .sheetStyle()
+    }
+
+    private func intro(_ tool: AITool) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: tool.icon)
+                .font(.system(size: 22, weight: .medium))
+                .foregroundColor(.white)
+                .frame(width: 52, height: 52)
+                .background(Theme.accent)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(tool.needsPrompt ? "اختر الصورة، ثم اكتب طلبك." : "اختر الصورة، والأداة تبدأ مباشرة.")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Theme.text)
+                Text("يُخصم السعر من رصيدك عند التنفيذ فقط.")
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.sub)
+            }
+            Spacer(minLength: 4)
+            PriceTag(text: tool.price)
+        }
+        .card(13)
+        .padding(.horizontal, Theme.pad)
+        .padding(.bottom, 10)
+    }
+
+    private var albumChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Button { album = nil } label: { Chip(title: "كل الصور", selected: album == nil) }
+                ForEach(lib.albums.prefix(14)) { a in
+                    Button { album = a } label: { Chip(title: a.title, selected: album?.id == a.id) }
+                }
+            }
+            .padding(.horizontal, Theme.pad)
+            .padding(.bottom, 10)
+        }
     }
 }
 
