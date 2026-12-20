@@ -24,8 +24,15 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
 
     /// Simulator / tests: no real camera, so skip the capture work.
     var demo = false
+
+    /// true once the owner (or a background interruption) asked to stop — tells the app whether to close after saving.
+    private(set) var userStopped = false
+    private var confirmedStart = false
     private var tempURL: URL?
-    /// Called on the main thread after a finished recording is saved (true) or failed (false).
+
+    /// Called on the main thread when recording really began (true) or failed to begin (false).
+    var onStarted: ((Bool) -> Void)?
+    /// Called on the main thread after a stop, with whether the video was saved.
     var onSaved: ((Bool) -> Void)?
 
     static var permission: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .video) }
@@ -42,7 +49,7 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
                 if ok { self.configure(done) } else { DispatchQueue.main.async { done?(false) } }
             }
         default:
-            done?(false)
+            DispatchQueue.main.async { done?(false) }
         }
     }
 
@@ -56,18 +63,24 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
 
     private func configure(_ done: ((Bool) -> Void)?) {
         sessionQueue.async {
-            self.session.beginConfiguration()
-            let want = self.preset(for: self.quality)
-            self.session.sessionPreset = self.session.canSetSessionPreset(want) ? want : .high
-            self.setCameraLocked(self.front)
-            if !self.session.outputs.contains(self.movieOutput), self.session.canAddOutput(self.movieOutput) {
-                self.session.addOutput(self.movieOutput)
+            if self.videoInput == nil {
+                self.session.beginConfiguration()
+                self.applyPresetLocked()
+                self.setCameraLocked(self.front)
+                if !self.session.outputs.contains(self.movieOutput), self.session.canAddOutput(self.movieOutput) {
+                    self.session.addOutput(self.movieOutput)
+                }
+                self.session.commitConfiguration()
             }
-            self.session.commitConfiguration()
             if !self.session.isRunning { self.session.startRunning() }
-            let ok = self.session.isRunning
+            let ok = self.session.isRunning && self.videoInput != nil
             DispatchQueue.main.async { self.ready = ok; done?(ok) }
         }
+    }
+
+    private func applyPresetLocked() {
+        let want = preset(for: quality)
+        session.sessionPreset = session.canSetSessionPreset(want) ? want : .high
     }
 
     private func setCameraLocked(_ useFront: Bool) {
@@ -95,8 +108,7 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
         if demo { return }
         sessionQueue.async {
             self.session.beginConfiguration()
-            let want = self.preset(for: q)
-            self.session.sessionPreset = self.session.canSetSessionPreset(want) ? want : .high
+            self.applyPresetLocked()
             self.session.commitConfiguration()
         }
     }
@@ -105,9 +117,19 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
 
     func start() {
         if recording { return }
-        if demo { recording = true; return }
+        userStopped = false
+        confirmedStart = false
+        if demo {
+            confirmedStart = true
+            recording = true
+            onStarted?(true)
+            return
+        }
         sessionQueue.async {
-            guard self.session.isRunning else { return }
+            guard self.session.isRunning, self.videoInput != nil else {
+                DispatchQueue.main.async { self.onStarted?(false) }
+                return
+            }
             if let c = self.movieOutput.connection(with: .video) {
                 if #available(iOS 17.0, *) {
                     if c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }
@@ -118,6 +140,9 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
                     c.automaticallyAdjustsVideoMirroring = false
                     c.isVideoMirrored = self.front
                 }
+            } else {
+                DispatchQueue.main.async { self.onStarted?(false) }
+                return
             }
             let df = DateFormatter()
             df.locale = Locale(identifier: "en_US_POSIX")
@@ -126,12 +151,24 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
             try? FileManager.default.removeItem(at: url)
             self.tempURL = url
             self.movieOutput.startRecording(to: url, recordingDelegate: self)
-            DispatchQueue.main.async { self.recording = true }
+            // Backstop: if neither delegate fires, report a failed start.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                if !self.confirmedStart && !self.recording { self.onStarted?(false) }
+            }
+        }
+    }
+
+    func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL, from connections: [AVCaptureConnection]) {
+        confirmedStart = true
+        DispatchQueue.main.async {
+            self.recording = true
+            self.onStarted?(true)
         }
     }
 
     /// Stops recording; the finished file is then saved to Photos. Safe to call on background too (nothing is lost).
     func stopAndSave() {
+        userStopped = true
         if demo {
             recording = false
             saving = true
@@ -141,7 +178,6 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
             }
             return
         }
-        guard recording else { return }
         sessionQueue.async {
             if self.movieOutput.isRecording {
                 DispatchQueue.main.async { self.saving = true }
@@ -151,15 +187,21 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
     }
 
     func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL, from connections: [AVCaptureConnection], error: Error?) {
+        // Never started → this was a failed start, not a finished recording.
+        if !confirmedStart {
+            try? FileManager.default.removeItem(at: outputFileURL)
+            DispatchQueue.main.async { self.recording = false; self.saving = false; self.onStarted?(false) }
+            return
+        }
         DispatchQueue.main.async { self.recording = false; self.saving = true }
-        let exists = FileManager.default.fileExists(atPath: outputFileURL.path)
-        if !exists {
+        let size = (try? FileManager.default.attributesOfItem(atPath: outputFileURL.path)[.size] as? NSNumber)??.intValue ?? 0
+        if size < 20_000 {
+            try? FileManager.default.removeItem(at: outputFileURL)
             DispatchQueue.main.async { self.saving = false; self.onSaved?(false) }
             return
         }
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
-                try? FileManager.default.removeItem(at: outputFileURL)
                 DispatchQueue.main.async { self.saving = false; self.onSaved?(false) }
                 return
             }

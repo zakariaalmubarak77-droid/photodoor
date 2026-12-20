@@ -103,20 +103,31 @@ final class CamModel: ObservableObject {
 
     func startRecording() {
         denied = false; failed = false
-        rec.prepare { ok in
-            DispatchQueue.main.async {
-                if !ok {
-                    if Recorder.permission == .denied || Recorder.permission == .restricted { self.denied = true } else { self.failed = true }
-                    return
-                }
-                self.rec.start()
+        // What to do once we know whether recording really began.
+        rec.onStarted = { [weak self] began in
+            guard let self = self else { return }
+            if began {
                 self.recording = true
                 self.elapsed = 0
                 self.screen = .cover
                 self.applyScreen()
                 self.timer?.invalidate()
                 self.timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in if self.recording { self.elapsed += 1 } }
+            } else {
+                self.recording = false
+                self.screen = .setup
+                self.failed = true
+                self.restoreBrightness()
+                UIApplication.shared.isIdleTimerDisabled = false
             }
+        }
+        rec.prepare { [weak self] ok in
+            guard let self = self else { return }
+            if !ok {
+                if Recorder.permission == .denied || Recorder.permission == .restricted { self.denied = true } else { self.failed = true }
+                return
+            }
+            self.rec.start()
         }
     }
 
@@ -139,11 +150,17 @@ final class CamModel: ObservableObject {
 
     private func afterSaved(_ ok: Bool) {
         saving = false
-        screen = .saved
-        if shot != nil { return }
-        // Give the person a moment to see "تم الحفظ", then close the app as asked.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-            exit(0)
+        recording = false
+        restoreBrightness()
+        if rec.userStopped && ok {
+            screen = .saved
+            if shot != nil { return }
+            // Give the person a moment to see "تم الحفظ", then close the app as asked.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { exit(0) }
+        } else {
+            // Nothing saved, or an interruption: go back to setup, never close silently.
+            screen = .setup
+            if !ok { failed = true }
         }
     }
 
@@ -263,7 +280,8 @@ struct SetupView: View {
                             if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
                         }.foregroundColor(.red).font(.system(size: 15))
                     } else if m.failed {
-                        Text("ما قدر يشغّل الكاميرا. سكّر التطبيق وافتحه ثانية.").foregroundColor(.red).font(.system(size: 15))
+                        Text("ما قدر يبدأ التسجيل. جرّب جودة أقل (1080p)، وتأكد إنك سمحت بالكاميرا.")
+                            .foregroundColor(.red).font(.system(size: 15)).multilineTextAlignment(.center)
                     }
 
                     Button(action: { m.startRecording() }) {
