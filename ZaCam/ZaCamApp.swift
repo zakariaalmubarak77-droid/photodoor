@@ -283,10 +283,15 @@ struct IdleView: View {
                     Label("خلّ الهاتف على الشاحن، والتطبيق مفتوح.", systemImage: "bolt.fill")
                     Label("على اللابتوب: افتح Zajobb واضغط «الكاميرا».", systemImage: "laptopcomputer")
                     if !m.ip.isEmpty {
-                        Text("أو في كروم: http://\(m.ip):8081")
-                            .font(.system(size: 13, design: .monospaced))
-                            .foregroundColor(.gray)
-                            .environment(\.layoutDirection, .leftToRight)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("أو افتح هذا العنوان في كروم:")
+                                .font(.system(size: 13))
+                                .foregroundColor(.gray)
+                            Text(verbatim: "http://\(m.ip):8081")
+                                .font(.system(size: 14, design: .monospaced))
+                                .foregroundColor(Color(white: 0.7))
+                                .textSelection(.enabled)
+                        }
                     }
                 }
                 .font(.system(size: 15))
