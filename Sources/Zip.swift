@@ -84,10 +84,16 @@ final class ZipStream {
     private static func dos(_ date: Date) -> (UInt16, UInt16) {
         let cal = Calendar(identifier: .gregorian)
         let k = cal.dateComponents(in: TimeZone.current, from: date)
-        let y = min(max((k.year ?? 1980) - 1980, 0), 127)
-        let time = UInt16(((k.hour ?? 0) << 11) | ((k.minute ?? 0) << 5) | ((k.second ?? 0) / 2))
-        let day = UInt16((y << 9) | ((k.month ?? 1) << 5) | (k.day ?? 1))
-        return (time, day)
+        let year: Int = k.year ?? 1980
+        let y: Int = min(max(year - 1980, 0), 127)
+        let hh: Int = k.hour ?? 0
+        let mm: Int = k.minute ?? 0
+        let ss: Int = k.second ?? 0
+        let mo: Int = k.month ?? 1
+        let dd: Int = k.day ?? 1
+        let t: Int = (hh << 11) | (mm << 5) | (ss / 2)
+        let d: Int = (y << 9) | (mo << 5) | dd
+        return (UInt16(truncatingIfNeeded: t), UInt16(truncatingIfNeeded: d))
     }
 
     /// Adds one file. `done(false)` means the laptop went away and the download should stop.
