@@ -38,7 +38,9 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 ## ZaCam (second app, same repo)
 - Target `ZaCam` in `project.yml`, code in `ZaCam/`, bundle id `com.zakaria.zacam`, published to `dist` as `ZaCam.ipa`.
 - Turns a phone into a camera watched from the laptop: server on port 8081 (plain NWListener, no Bonjour), same PIN 665858
-  (cookie `zc`, or open `/?k=<pin>`). Routes: `/who` (open), `/`, `/status`, `/frame?after=N` (long-poll JPEG), `/photo`, `/cmd?c=start|stop|front|back|torch-on|torch-off`.
+  (cookie `zc`, or open `/?k=<pin>`). Routes: `/who` (open), `/`, `/status`, `/frame?after=N` (long-poll JPEG), `/photo`, `/cmd?c=start|stop|front|back|q2160|q1080|q720|q480`.
+- Quality: the owner wants the highest by default (4K, 10 fps) and lowers it himself on the laptop page. No flash button, no sound.
+  Photos come from the video frame (no shutter sound on the phone).
 - The phone screen goes black (brightness 0) while the camera runs; tap shows controls. iOS stops the camera in the background and always shows the green camera dot.
 - Recording and photos are made in the laptop's Chrome (MediaRecorder on a canvas) and saved there only; nothing is stored on the phone.
 - `-shot idle|overlay|denied` and `-demo` (drawn frames, server running) are used by the workflow's ZaCam test step.

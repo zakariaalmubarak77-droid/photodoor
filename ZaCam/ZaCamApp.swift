@@ -129,8 +129,10 @@ final class CamModel: ObservableObject {
         case "stop": stopCamera()
         case "front": front = true; CamEngine.shared.switchCamera(front: true)
         case "back": front = false; CamEngine.shared.switchCamera(front: false)
-        case "torch-on": CamEngine.shared.setTorch(true)
-        case "torch-off": CamEngine.shared.setTorch(false)
+        case "q2160": CamEngine.shared.setLevel(2160)
+        case "q1080": CamEngine.shared.setLevel(1080)
+        case "q720": CamEngine.shared.setLevel(720)
+        case "q480": CamEngine.shared.setLevel(480)
         default: break
         }
     }

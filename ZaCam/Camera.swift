@@ -26,6 +26,13 @@ final class CamEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private var _running = false
     private var _front = false
     private var _torch = false
+    /// Chosen picture height: 2160 (4K), 1080, 720 or 480. Kept between launches.
+    private var _level: Int = {
+        let v = UserDefaults.standard.integer(forKey: "zacamLevel")
+        return [2160, 1080, 720, 480].contains(v) ? v : 2160
+    }()
+    /// The height the camera really gives at the chosen level (an older phone may not have 4K).
+    private var _actual: Int = 0
 
     /// Drawn test frames instead of the real camera (simulator and automatic tests).
     var demo = false
@@ -37,6 +44,29 @@ final class CamEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     var running: Bool { lock.lock(); defer { lock.unlock() }; return _running }
     var front: Bool { lock.lock(); defer { lock.unlock() }; return _front }
     var torch: Bool { lock.lock(); defer { lock.unlock() }; return _torch }
+    var level: Int { lock.lock(); defer { lock.unlock() }; return _level }
+    var actual: Int { lock.lock(); defer { lock.unlock() }; return _actual }
+
+    /// Longest side of the picture sent to the laptop, JPEG quality and frames a second for each level.
+    private static func spec(_ level: Int) -> (long: CGFloat, quality: CGFloat, fps: Double) {
+        switch level {
+        case 2160: return (3840, 0.82, 10)
+        case 1080: return (1920, 0.78, 15)
+        case 720: return (1280, 0.65, 20)
+        default: return (854, 0.55, 25)
+        }
+    }
+
+    func setLevel(_ l: Int) {
+        guard [2160, 1080, 720, 480].contains(l) else { return }
+        UserDefaults.standard.set(l, forKey: "zacamLevel")
+        lock.lock(); _level = l; let was = _running; if demo { _actual = l }; lock.unlock()
+        if was && !demo {
+            sessionQueue.async { self.configureAndRun(nil) }
+        } else {
+            notify()
+        }
+    }
     var hasTorch: Bool {
         if demo { return !front }
         return input?.device.hasTorch ?? false
@@ -56,6 +86,7 @@ final class CamEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             lock.lock(); _front = f; lock.unlock()
         }
         if demo {
+            lock.lock(); _actual = _level; lock.unlock()
             startDemo()
             finish(true, done)
             return
@@ -131,16 +162,20 @@ final class CamEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             return
         }
         setTorchLocked(false)
+        let lv = level
         session.beginConfiguration()
-        if session.canSetSessionPreset(.hd1920x1080) {
-            session.sessionPreset = .hd1920x1080
-        } else {
-            session.sessionPreset = .high
-        }
         if let old = input { session.removeInput(old) }
         if session.canAddInput(newInput) {
             session.addInput(newInput)
             input = newInput
+        }
+        var presets: [AVCaptureSession.Preset] = []
+        if lv >= 2160 { presets.append(.hd4K3840x2160) }
+        if lv >= 1080 { presets.append(.hd1920x1080) }
+        presets += [.hd1280x720, .high]
+        for p in presets where session.canSetSessionPreset(p) {
+            session.sessionPreset = p
+            break
         }
         if !session.outputs.contains(output) {
             output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
@@ -160,16 +195,19 @@ final class CamEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             }
         }
         session.commitConfiguration()
-        // 15 frames a second is plenty for watching and saves battery.
+        // Fewer frames at the big sizes keep the phone cool and the Wi-Fi fast enough.
+        let rate: Int32 = lv >= 1080 ? 15 : 30
         if (try? device.lockForConfiguration()) != nil {
-            let fifteen = CMTime(value: 1, timescale: 15)
-            let ok = device.activeFormat.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 15 && $0.maxFrameRate >= 15 }
+            let d = CMTime(value: 1, timescale: rate)
+            let ok = device.activeFormat.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= Double(rate) && $0.maxFrameRate >= Double(rate) }
             if ok {
-                device.activeVideoMinFrameDuration = fifteen
-                device.activeVideoMaxFrameDuration = fifteen
+                device.activeVideoMinFrameDuration = d
+                device.activeVideoMaxFrameDuration = d
             }
             device.unlockForConfiguration()
         }
+        let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+        lock.lock(); _actual = Int(min(dims.width, dims.height)); lock.unlock()
         if !session.isRunning { session.startRunning() }
         lock.lock(); _running = session.isRunning; lock.unlock()
         finish(session.isRunning, done)
@@ -197,19 +235,21 @@ final class CamEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         guard let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let now = CFAbsoluteTimeGetCurrent()
         lock.lock()
+        let sp = CamEngine.spec(_level)
         let wantPhoto = !photoWaiters.isEmpty
-        let wantFrame = (now - lastDemand < 4) && (now - lastEncoded >= 1.0 / 12.0)
+        let wantFrame = (now - lastDemand < 4) && (now - lastEncoded >= 1.0 / sp.fps)
         lock.unlock()
         if !wantPhoto && !wantFrame { return }
         let image = CIImage(cvPixelBuffer: pb)
         if wantPhoto {
-            deliverPhoto(jpeg(image, quality: 0.9))
+            // Taken from the video frame: full size of the chosen level, and no shutter sound on the phone.
+            deliverPhoto(jpeg(image, quality: 0.93))
         }
         if wantFrame {
             let longSide = max(image.extent.width, image.extent.height)
-            let scale = min(1, 1280 / max(longSide, 1))
+            let scale = min(1, sp.long / max(longSide, 1))
             let small = scale < 1 ? image.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) : image
-            if let d = jpeg(small, quality: 0.55) {
+            if let d = jpeg(small, quality: sp.quality) {
                 publish(d, at: now)
             }
         }
@@ -280,7 +320,7 @@ final class CamEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         lock.unlock()
         if !isOn { completion(nil); return }
         if demo {
-            videoQueue.async { self.deliverPhoto(self.drawDemo(size: CGSize(width: 1080, height: 1920), quality: 0.9)) }
+            videoQueue.async { self.deliverPhoto(self.drawDemo(size: self.demoSize(), quality: 0.93)) }
             return
         }
         DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [weak self] in
@@ -301,12 +341,17 @@ final class CamEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             self.lock.lock()
             let want = now - self.lastDemand < 4 || self.frame == nil
             self.lock.unlock()
-            if want, let d = self.drawDemo(size: CGSize(width: 720, height: 1280), quality: 0.6) {
+            if want, let d = self.drawDemo(size: self.demoSize(), quality: CamEngine.spec(self.level).quality) {
                 self.publish(d, at: now)
             }
         }
         demoTimer = t
         t.resume()
+    }
+
+    private func demoSize() -> CGSize {
+        let short = CGFloat(level)
+        return CGSize(width: short, height: (short * 16 / 9).rounded())
     }
 
     private func drawDemo(size: CGSize, quality: CGFloat) -> Data? {

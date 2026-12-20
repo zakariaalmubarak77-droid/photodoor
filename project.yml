@@ -40,8 +40,8 @@ targets:
       path: ZaCam-Info.plist
       properties:
         CFBundleDisplayName: ZaCam
-        CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "1.1"
+        CFBundleVersion: "2"
         UILaunchScreen: {}
         NSCameraUsageDescription: "ZaCam يستعمل الكاميرا عشان تشوفها من اللابتوب في البيت."
         NSLocalNetworkUsageDescription: "ZaCam يعرض الكاميرا على اللابتوب في واي فاي البيت."

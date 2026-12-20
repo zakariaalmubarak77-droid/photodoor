@@ -35,16 +35,18 @@ canvas{width:100%;height:100%;object-fit:contain;display:block}
 footer{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:12px;background:#161619}
 footer button{background:#2a2a2f;color:#eee;border:0;padding:11px 18px;border-radius:12px;font-size:15px;cursor:pointer;font-family:inherit}
 footer button.on{background:var(--a)}
-footer button:disabled{opacity:.35;cursor:default}
+footer button:disabled,footer select:disabled{opacity:.35;cursor:default}
+footer select{background:#2a2a2f;color:#eee;border:0;padding:11px 14px;border-radius:12px;font-size:15px;font-family:inherit;cursor:pointer}
+#res{color:#bbb;font-size:13px;direction:ltr}
 #rec.on{background:#d32f2f}
 </style></head><body>
-<header><span class="dot" id="dot"></span><h1>ZaCam</h1><span id="st">جارٍ الاتصال بالهاتف…</span><span id="recT"></span><span id="bat"></span></header>
+<header><span class="dot" id="dot"></span><h1>ZaCam</h1><span id="st">جارٍ الاتصال بالهاتف…</span><span id="res"></span><span id="recT"></span><span id="bat"></span></header>
 <main id="main"><canvas id="cv" width="720" height="1280"></canvas><div id="msg"></div></main>
 <footer>
 <button id="power">شغّل الكاميرا</button>
 <button id="back">الخلفية</button>
 <button id="front">الأمامية</button>
-<button id="torch">الضوء</button>
+<select id="q" title="الجودة"><option value="2160">أعلى جودة (4K)</option><option value="1080">عالية (1080p)</option><option value="720">متوسطة (720p)</option><option value="480">خفيفة (480p)</option></select>
 <button id="rot">تدوير</button>
 <button id="shot">صورة</button>
 <button id="rec">تسجيل</button>
@@ -97,7 +99,8 @@ function apply(s){
   $('st').textContent=on?(st.front?'الكاميرا الأمامية':'الكاميرا الخلفية'):'الكاميرا متوقفة';
   $('power').textContent=on?'إيقاف الكاميرا':'شغّل الكاميرا';$('power').className=on?'':'on';
   $('back').className=(on&&!st.front)?'on':'';$('front').className=(on&&st.front)?'on':'';
-  $('torch').disabled=!on||!st.hasTorch;$('torch').className=(on&&st.torch)?'on':'';
+  if(st.quality&&document.activeElement!==$('q'))$('q').value=String(st.quality);
+  $('res').textContent=(on&&st.actual)?(st.actual>=2160?'4K':st.actual+'p'):'';
   $('shot').disabled=!on;
   var b=st.battery;$('bat').textContent=(b>=0?('🔋 '+b+'%'):'')+(st.charging?' ⚡':'');
 }
@@ -116,15 +119,16 @@ function pickType(){
 function startRec(){
   var t=pickType();if(t===null){alert('هذا المتصفح ما يقدر يسجل. استعمل كروم.');return}
   var s=cv.captureStream(15);
-  try{rec=new MediaRecorder(s,t?{mimeType:t,videoBitsPerSecond:3000000}:{videoBitsPerSecond:3000000})}catch(e){rec=new MediaRecorder(s)}
+  var h=Math.min(cv.width,cv.height),bps=h>=2000?20000000:h>=1000?8000000:h>=700?4000000:2000000;
+  try{rec=new MediaRecorder(s,t?{mimeType:t,videoBitsPerSecond:bps}:{videoBitsPerSecond:bps})}catch(e){rec=new MediaRecorder(s)}
   recType=rec.mimeType||t||'video/webm';chunks=[];
   var start=Date.now();recStart=start;
   rec.ondataavailable=function(e){if(e.data&&e.data.size)chunks.push(e.data)};
   rec.onstop=function(){var blob=new Blob(chunks,{type:recType});chunks=[];save(blob,'ZaCam-'+stamp(new Date(start))+(recType.indexOf('mp4')>=0?'.mp4':'.webm'))};
   rec.start(1000);
-  $('rec').className='on';$('rec').textContent='إيقاف التسجيل';$('rot').disabled=true;tick();
+  $('rec').className='on';$('rec').textContent='إيقاف التسجيل';$('rot').disabled=true;$('q').disabled=true;tick();
 }
-function stopRec(){if(!rec)return;var r=rec;rec=null;r.stop();$('rec').className='';$('rec').textContent='تسجيل';$('rot').disabled=false;$('recT').textContent=''}
+function stopRec(){if(!rec)return;var r=rec;rec=null;r.stop();$('rec').className='';$('rec').textContent='تسجيل';$('rot').disabled=false;$('q').disabled=false;$('recT').textContent=''}
 function tick(){if(!rec)return;var s=Math.floor((Date.now()-recStart)/1000);$('recT').textContent='● REC '+pad(Math.floor(s/60))+':'+pad(s%60);setTimeout(tick,500)}
 async function photo(){
   var b=$('shot');if(b.disabled)return;b.disabled=true;b.textContent='جارٍ…';
@@ -142,7 +146,7 @@ async function photo(){
 $('power').onclick=function(){cmd(st.running?'stop':'start')};
 $('back').onclick=function(){cmd('back')};
 $('front').onclick=function(){cmd('front')};
-$('torch').onclick=function(){cmd(st.torch?'torch-off':'torch-on')};
+$('q').onchange=function(){if(rec)return;after=0;cmd('q'+this.value)};
 $('rot').onclick=function(){if(rec)return;rot=(rot+90)%360;try{localStorage.setItem('zc_rot',rot)}catch(e){}};
 $('shot').onclick=photo;
 $('rec').onclick=function(){if(rec)stopRec();else startRec()};

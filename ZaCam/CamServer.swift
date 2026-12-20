@@ -169,7 +169,7 @@ final class CamServer {
             }
         case "/cmd":
             let cmd = query["c"] ?? ""
-            let allowed = ["start", "stop", "front", "back", "torch-on", "torch-off"]
+            let allowed = ["start", "stop", "front", "back", "q2160", "q1080", "q720", "q480"]
             guard allowed.contains(cmd) else {
                 sendText(c, status: "400 Bad Request", text: "unknown")
                 return
@@ -191,8 +191,8 @@ final class CamServer {
         return [
             "running": e.running,
             "front": e.front,
-            "torch": e.torch,
-            "hasTorch": e.hasTorch,
+            "quality": e.level,
+            "actual": e.actual,
             "battery": CamStatus.battery,
             "charging": CamStatus.charging,
             "permission": CamEngine.permission.rawValue,

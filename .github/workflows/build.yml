@@ -105,9 +105,16 @@ jobs:
             curl -s -m 5 -b jar -D h2.txt "$B/frame?after=$N" -o f2.jpg
             echo "frame 2: $(grep -i x-frame h2.txt)"
             echo "front: $(curl -s -m 5 -b jar "$B/cmd?c=front")"
-            echo "torch on front: $(curl -s -m 5 -b jar "$B/cmd?c=torch-on")"
             echo "back: $(curl -s -m 5 -b jar "$B/cmd?c=back")"
-            echo "torch on back: $(curl -s -m 5 -b jar "$B/cmd?c=torch-on")"
+            echo "quality 4K: $(curl -s -m 5 -b jar "$B/cmd?c=q2160")"
+            sleep 1
+            curl -s -m 8 -b jar "$B/frame?after=0" -o f4k.jpg
+            echo "frame at 4K: $(file -b f4k.jpg | grep -o '[0-9]*x[0-9]*, components')"
+            echo "quality 720: $(curl -s -m 5 -b jar "$B/cmd?c=q720")"
+            sleep 1
+            curl -s -m 8 -b jar "$B/frame?after=0" -o f720.jpg
+            echo "frame at 720: $(file -b f720.jpg | grep -o '[0-9]*x[0-9]*, components')"
+            echo "quality back to 4K: $(curl -s -m 5 -b jar "$B/cmd?c=q2160")"
             curl -s -m 8 -b jar $B/photo -o photo.jpg
             echo "photo: $(file -b photo.jpg)"
             echo "stop: $(curl -s -m 5 -b jar "$B/cmd?c=stop")"
