@@ -40,11 +40,11 @@ targets:
       path: ZaCam-Info.plist
       properties:
         CFBundleDisplayName: ZaCam
-        CFBundleShortVersionString: "1.1"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "2.0"
+        CFBundleVersion: "3"
         UILaunchScreen: {}
-        NSCameraUsageDescription: "ZaCam يستعمل الكاميرا عشان تشوفها من اللابتوب في البيت."
-        NSLocalNetworkUsageDescription: "ZaCam يعرض الكاميرا على اللابتوب في واي فاي البيت."
+        NSCameraUsageDescription: "ZaCam يستعمل الكاميرا عشان يسجّل فيديو على هاتفك."
+        NSPhotoLibraryAddUsageDescription: "ZaCam يحفظ الفيديو الذي سجّلته في صور هاتفك."
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIRequiresFullScreen: true
         UIStatusBarStyle: UIStatusBarStyleLightContent

@@ -1,204 +1,200 @@
 import SwiftUI
-import UIKit
 import AVFoundation
+import PhotosUI
+import UIKit
 
-private let accent = Color(red: 0xB1 / 255, green: 0x28 / 255, blue: 0xC7 / 255)
+let zaccent = Color(red: 0xB1 / 255, green: 0x28 / 255, blue: 0xC7 / 255)
 
 @main
 struct ZaCamApp: App {
-    @StateObject private var model = CamModel.shared
+    @StateObject private var m = CamModel.shared
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             CamRoot()
-                .environmentObject(model)
-                .onAppear { model.boot() }
-                .onChange(of: phase) { p in model.phaseChanged(p) }
+                .environmentObject(m)
+                .onAppear { m.boot() }
+                .onChange(of: phase) { m.phase($0) }
         }
     }
 }
 
+enum CamScreen { case setup, cover, controls, saved }
+
 final class CamModel: ObservableObject {
     static let shared = CamModel()
+    let rec = Recorder.shared
 
-    @Published var running = false
+    @Published var screen: CamScreen = .setup
+    @Published var recording = false
     @Published var front = false
-    @Published var torch = false
-    @Published var overlay = false
+    @Published var quality = 2160
     @Published var denied = false
     @Published var failed = false
-    @Published var watched = false
-    @Published var ip = ""
+    @Published var saving = false
+    @Published var elapsed = 0
+    @Published var coverImage: UIImage?       // chosen picture shown instead of black
+    @Published var useImageCover = false
 
-    /// Screenshot mode for the automatic tests: idle, overlay, black.
     let shot: String?
     private var booted = false
-    private var wantRunning = false
     private var savedBrightness: CGFloat?
-    private var hideWork: DispatchWorkItem?
     private var timer: Timer?
+    private let coverURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("zacam-cover.jpg")
 
     init() {
         let args = ProcessInfo.processInfo.arguments
-        if let i = args.firstIndex(of: "-shot"), i + 1 < args.count {
-            shot = args[i + 1]
-        } else {
-            shot = nil
-        }
+        if let i = args.firstIndex(of: "-shot"), i + 1 < args.count { shot = args[i + 1] } else { shot = nil }
         #if targetEnvironment(simulator)
-        CamEngine.shared.demo = true
+        rec.demo = true
         #endif
-        if args.contains("-demo") || shot != nil { CamEngine.shared.demo = true }
-        CamEngine.shared.onState = { [weak self] in self?.refresh() }
-        CamServer.shared.onCommand = { [weak self] cmd in self?.command(cmd) }
+        if args.contains("-demo") || shot != nil { rec.demo = true }
+        front = rec.front; quality = rec.quality
+        if let d = try? Data(contentsOf: coverURL), let img = UIImage(data: d) { coverImage = img; useImageCover = true }
+        rec.onSaved = { [weak self] ok in self?.afterSaved(ok) }
     }
 
     func boot() {
         if booted { return }
         booted = true
-        CamStatus.update()
-        ip = camLocalIP()
-        CamServer.shared.start()
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            guard let self = self else { return }
-            CamStatus.update()
-            let w = CamEngine.shared.watched
-            if w != self.watched { self.watched = w }
-            let a = camLocalIP()
-            if a != self.ip { self.ip = a }
-        }
-        let args = ProcessInfo.processInfo.arguments
         switch shot {
-        case "overlay":
-            startCamera()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.overlay = true; self.hideWork?.cancel() }
-        case "black":
-            startCamera()
+        case nil:
+            rec.prepare { ok in
+                DispatchQueue.main.async {
+                    if !ok, Recorder.permission == .denied || Recorder.permission == .restricted { self.denied = true }
+                }
+            }
+        case "setup":
+            rec.prepare { _ in }
         case "denied":
             denied = true
+        case "cover":
+            useImageCover = false; screen = .cover; recording = true
+        case "image":
+            if coverImage == nil { coverImage = CamModel.demoCover() }
+            useImageCover = true; screen = .cover; recording = true
+        case "controls":
+            screen = .controls; recording = true; elapsed = 73
+        case "saved":
+            screen = .saved
         default:
-            if args.contains("-demo") && shot == nil { startCamera() }
+            break
         }
     }
 
-    func refresh() {
-        let e = CamEngine.shared
-        running = e.running
-        front = e.front
-        torch = e.torch
-        applyScreen()
+    // MARK: setup actions
+
+    func flip() { rec.switchCamera(); front = rec.front }
+    func setQuality(_ q: Int) { rec.setQuality(q); quality = q }
+
+    func pickedCover(_ img: UIImage?) {
+        coverImage = img
+        if let img = img {
+            useImageCover = true
+            if let d = img.jpegData(compressionQuality: 0.85) { try? d.write(to: coverURL) }
+        } else {
+            useImageCover = false
+            try? FileManager.default.removeItem(at: coverURL)
+        }
     }
 
-    // MARK: actions
+    // MARK: recording
 
-    func startCamera() {
-        denied = false
-        failed = false
-        wantRunning = true
-        CamEngine.shared.start(front: front) { [weak self] ok in
-            guard let self = self else { return }
-            if !ok {
-                self.wantRunning = false
-                let p = CamEngine.permission
-                self.denied = p == .denied || p == .restricted
-                self.failed = !self.denied
+    func startRecording() {
+        denied = false; failed = false
+        rec.prepare { ok in
+            DispatchQueue.main.async {
+                if !ok {
+                    if Recorder.permission == .denied || Recorder.permission == .restricted { self.denied = true } else { self.failed = true }
+                    return
+                }
+                self.rec.start()
+                self.recording = true
+                self.elapsed = 0
+                self.screen = .cover
+                self.applyScreen()
+                self.timer?.invalidate()
+                self.timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in if self.recording { self.elapsed += 1 } }
             }
-            self.refresh()
-            if ok { self.goBlack() }
         }
     }
 
-    func stopCamera() {
-        wantRunning = false
-        hideWork?.cancel()
-        overlay = false
-        CamEngine.shared.stop()
-        UIApplication.shared.isIdleTimerDisabled = false
+    func tapToggle() {
+        guard recording else { return }
+        screen = (screen == .cover) ? .controls : .cover
+        applyScreen()
+    }
+
+    /// The 3-finger triple tap: stop, save, close.
+    func stopSaveClose() {
+        guard recording || rec.demo else { return }
+        timer?.invalidate()
+        recording = false
+        saving = true
         restoreBrightness()
+        screen = .controls
+        rec.stopAndSave()
     }
 
-    func flip() {
-        front.toggle()
-        CamEngine.shared.switchCamera(front: front)
-    }
-
-    func command(_ c: String) {
-        switch c {
-        case "start": if !CamEngine.shared.running { startCamera() }
-        case "stop": stopCamera()
-        case "front": front = true; CamEngine.shared.switchCamera(front: true)
-        case "back": front = false; CamEngine.shared.switchCamera(front: false)
-        case "q2160": CamEngine.shared.setLevel(2160)
-        case "q1080": CamEngine.shared.setLevel(1080)
-        case "q720": CamEngine.shared.setLevel(720)
-        case "q480": CamEngine.shared.setLevel(480)
-        default: break
+    private func afterSaved(_ ok: Bool) {
+        saving = false
+        screen = .saved
+        if shot != nil { return }
+        // Give the person a moment to see "تم الحفظ", then close the app as asked.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            exit(0)
         }
     }
 
-    // MARK: black screen
-
-    func goBlack() {
-        hideWork?.cancel()
-        overlay = false
-        UIApplication.shared.isIdleTimerDisabled = true
-        applyScreen()
-    }
-
-    func showOverlay() {
-        overlay = true
-        applyScreen()
-        hideWork?.cancel()
-        let w = DispatchWorkItem { [weak self] in
-            guard let self = self, self.running, self.overlay else { return }
-            self.goBlack()
-        }
-        hideWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: w)
-    }
+    // MARK: screen cover
 
     private func applyScreen() {
-        if running && !overlay && shot == nil {
+        let black = recording && screen == .cover && !useImageCover && shot == nil
+        if black {
             if savedBrightness == nil { savedBrightness = UIScreen.main.brightness }
             UIScreen.main.brightness = 0
+            UIApplication.shared.isIdleTimerDisabled = true
         } else {
             restoreBrightness()
+            UIApplication.shared.isIdleTimerDisabled = recording
         }
     }
 
     private func restoreBrightness() {
-        if let b = savedBrightness {
-            UIScreen.main.brightness = b
-            savedBrightness = nil
+        if let b = savedBrightness { UIScreen.main.brightness = b; savedBrightness = nil }
+    }
+
+    func phase(_ p: ScenePhase) {
+        switch p {
+        case .background:
+            restoreBrightness()
+            // iOS stops the camera in the background; stop and SAVE so nothing is lost.
+            if recording { stopSaveClose() }
+        case .inactive:
+            restoreBrightness()
+        case .active:
+            applyScreen()
+        @unknown default: break
         }
     }
 
-    func phaseChanged(_ p: ScenePhase) {
-        switch p {
-        case .active:
-            CamServer.shared.start()
-            if wantRunning && !CamEngine.shared.running {
-                CamEngine.shared.start(front: front) { [weak self] ok in
-                    self?.refresh()
-                    if ok { self?.goBlack() }
-                }
-            } else {
-                applyScreen()
+    static func demoCover() -> UIImage {
+        let size = CGSize(width: 1080, height: 2160)
+        return UIGraphicsImageRenderer(size: size).image { ctx in
+            let c = ctx.cgContext
+            let colors = [UIColor(red: 0.15, green: 0.16, blue: 0.22, alpha: 1).cgColor, UIColor(red: 0.05, green: 0.05, blue: 0.08, alpha: 1).cgColor] as CFArray
+            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                c.drawLinearGradient(g, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
             }
-        case .inactive:
-            restoreBrightness()
-        case .background:
-            restoreBrightness()
-            if CamEngine.shared.running {
-                // iOS does not allow the camera in the background; it comes back when the app is opened again.
-                CamEngine.shared.stop()
-            }
-        @unknown default:
-            break
+            let p = NSMutableParagraphStyle(); p.alignment = .center
+            ("🕐  22:09" as NSString).draw(in: CGRect(x: 0, y: 220, width: size.width, height: 200),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 150, weight: .thin), .foregroundColor: UIColor.white, .paragraphStyle: p])
         }
     }
 }
+
+// MARK: - Root
 
 struct CamRoot: View {
     @EnvironmentObject var m: CamModel
@@ -206,156 +202,201 @@ struct CamRoot: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if m.running && !m.overlay {
-                Color.black
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture { m.showOverlay() }
-            } else if m.running {
-                RunningView()
-            } else {
-                IdleView()
+            switch m.screen {
+            case .setup: SetupView()
+            case .cover: CoverView()
+            case .controls: ControlsView()
+            case .saved: SavedView()
             }
         }
-        .statusBarHidden(m.running && !m.overlay)
-        .persistentSystemOverlays(m.running && !m.overlay ? .hidden : .automatic)
+        .statusBarHidden(m.recording && m.screen == .cover)
+        .persistentSystemOverlays(m.recording && m.screen == .cover ? .hidden : .automatic)
+        .overlay(
+            // The 3-finger triple tap works on every screen while recording.
+            Group {
+                if m.recording {
+                    ThreeFingerTap { m.stopSaveClose() }
+                        .simultaneousGesture(TapGesture().onEnded { m.tapToggle() })
+                }
+            }
+        )
         .environment(\.layoutDirection, .rightToLeft)
         .preferredColorScheme(.dark)
     }
 }
 
-struct IdleView: View {
+// MARK: - Setup
+
+struct SetupView: View {
     @EnvironmentObject var m: CamModel
+    @State private var showPicker = false
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 22) {
-                ZStack {
-                    Circle().fill(accent.opacity(0.18)).frame(width: 120, height: 120)
-                    Image(systemName: "video.fill")
-                        .font(.system(size: 48, weight: .semibold))
-                        .foregroundColor(accent)
-                }
-                .padding(.top, 40)
+        ZStack {
+            CameraPreview(session: m.rec.session).ignoresSafeArea()
+            LinearGradient(colors: [.black.opacity(0.65), .clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            VStack {
+                HStack {
+                    Image(systemName: "video.fill").foregroundColor(zaccent)
+                    Text("ZaCam").font(.system(size: 22, weight: .bold)).foregroundColor(.white)
+                    Spacer()
+                }.padding()
 
-                VStack(spacing: 6) {
-                    Text("ZaCam").font(.system(size: 34, weight: .bold))
-                    Text("كاميرا تشوفها من اللابتوب في البيت")
-                        .font(.system(size: 16))
-                        .foregroundColor(.gray)
-                }
+                Spacer()
 
-                Picker("الكاميرا", selection: Binding(get: { m.front }, set: { m.front = $0 })) {
-                    Text("الخلفية").tag(false)
-                    Text("الأمامية").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 30)
+                VStack(spacing: 16) {
+                    Picker("", selection: Binding(get: { m.front }, set: { _ in m.flip() })) {
+                        Text("الخلفية").tag(false); Text("الأمامية").tag(true)
+                    }.pickerStyle(.segmented)
 
-                Button(action: { m.startCamera() }) {
-                    Text("شغّل الكاميرا")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 18)
-                        .background(RoundedRectangle(cornerRadius: 20).fill(accent))
-                }
-                .padding(.horizontal, 30)
+                    Picker("", selection: Binding(get: { m.quality }, set: { m.setQuality($0) })) {
+                        Text("4K").tag(2160); Text("1080p").tag(1080); Text("720p").tag(720)
+                    }.pickerStyle(.segmented)
 
-                if m.denied {
-                    VStack(spacing: 10) {
-                        Text("إذن الكاميرا مرفوض.\nافتح الإعدادات ← ZaCam ← الكاميرا.")
-                            .multilineTextAlignment(.center)
-                            .foregroundColor(.red)
-                        Button("فتح الإعدادات") {
+                    HStack(spacing: 10) {
+                        coverBtn(title: "شاشة سوداء", on: !m.useImageCover) { m.pickedCover(nil) }
+                        coverBtn(title: m.useImageCover ? "تغيير الصورة" : "صورة بدل السوداء", on: m.useImageCover) { showPicker = true }
+                    }
+
+                    if m.denied {
+                        Button("إذن الكاميرا مرفوض — افتح الإعدادات") {
                             if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
-                        }
-                        .foregroundColor(accent)
+                        }.foregroundColor(.red).font(.system(size: 15))
+                    } else if m.failed {
+                        Text("ما قدر يشغّل الكاميرا. سكّر التطبيق وافتحه ثانية.").foregroundColor(.red).font(.system(size: 15))
                     }
-                    .padding(.horizontal, 30)
-                } else if m.failed {
-                    Text("ما قدرت أشغّل الكاميرا. سكّر التطبيق وافتحه مرة ثانية.")
-                        .multilineTextAlignment(.center)
-                        .foregroundColor(.red)
-                        .padding(.horizontal, 30)
-                }
 
-                VStack(alignment: .leading, spacing: 10) {
-                    Label("بعد التشغيل تصير الشاشة سوداء. المسها لترجع.", systemImage: "moon.fill")
-                    Label("خلّ الهاتف على الشاحن، والتطبيق مفتوح.", systemImage: "bolt.fill")
-                    Label("على اللابتوب: افتح Zajobb واضغط «الكاميرا».", systemImage: "laptopcomputer")
-                    if !m.ip.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("أو افتح هذا العنوان في كروم:")
-                                .font(.system(size: 13))
-                                .foregroundColor(.gray)
-                            Text(verbatim: "http://\(m.ip):8081")
-                                .font(.system(size: 14, design: .monospaced))
-                                .foregroundColor(Color(white: 0.7))
-                                .textSelection(.enabled)
-                        }
+                    Button(action: { m.startRecording() }) {
+                        HStack { Image(systemName: "record.circle.fill"); Text("ابدأ التسجيل") }
+                            .font(.system(size: 20, weight: .bold)).foregroundColor(.white)
+                            .frame(maxWidth: .infinity).padding(.vertical, 18)
+                            .background(RoundedRectangle(cornerRadius: 20).fill(zaccent))
                     }
-                }
-                .font(.system(size: 15))
-                .foregroundColor(Color(white: 0.85))
-                .padding(18)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 20).fill(Color(white: 0.1)))
-                .padding(.horizontal, 20)
-                .padding(.bottom, 30)
+
+                    Text("بعد ما يبدأ: الشاشة تصير سوداء (أو صورتك).\nلمسة ترجّع التحكم. اضغط ٣ أصابع ٣ مرات ليوقف، يحفظ، ويسكّر.")
+                        .font(.system(size: 13)).foregroundColor(Color(white: 0.75)).multilineTextAlignment(.center)
+                }.padding(20)
+                .background(.ultraThinMaterial.opacity(0.0))
+                .padding(.bottom, 10)
             }
+        }
+        .sheet(isPresented: $showPicker) { CoverPicker { img in m.pickedCover(img) } }
+    }
+
+    func coverBtn(title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+                .frame(maxWidth: .infinity).padding(.vertical, 12)
+                .background(RoundedRectangle(cornerRadius: 14).fill(on ? zaccent.opacity(0.9) : Color(white: 0.18)))
         }
     }
 }
 
-struct RunningView: View {
-    @EnvironmentObject var m: CamModel
+// MARK: - Cover (black or image) while recording
 
+struct CoverView: View {
+    @EnvironmentObject var m: CamModel
     var body: some View {
-        VStack(spacing: 20) {
-            Spacer()
-            HStack(spacing: 10) {
-                Circle().fill(Color.green).frame(width: 12, height: 12)
-                Text("الكاميرا شغالة").font(.system(size: 24, weight: .bold))
+        ZStack {
+            if m.useImageCover, let img = m.coverImage {
+                Image(uiImage: img).resizable().scaledToFill().ignoresSafeArea()
+            } else {
+                Color.black.ignoresSafeArea()
             }
-            Text(m.front ? "الكاميرا الأمامية" : "الكاميرا الخلفية")
-                .foregroundColor(.gray)
-            if m.watched {
-                Label("اللابتوب يشاهد الآن", systemImage: "laptopcomputer")
-                    .foregroundColor(accent)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+// MARK: - Controls (after a tap, or while saving)
+
+struct ControlsView: View {
+    @EnvironmentObject var m: CamModel
+    var body: some View {
+        ZStack {
+            CameraPreview(session: m.rec.session).ignoresSafeArea().opacity(0.9)
+            LinearGradient(colors: [.black.opacity(0.7), .clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            VStack {
+                HStack(spacing: 10) {
+                    Circle().fill(.red).frame(width: 12, height: 12)
+                    Text(m.saving ? "جارٍ الحفظ…" : "يسجّل").font(.system(size: 20, weight: .bold)).foregroundColor(.white)
+                    Text(timeStr(m.elapsed)).font(.system(size: 18, weight: .semibold).monospacedDigit()).foregroundColor(.white)
+                        .environment(\.layoutDirection, .leftToRight)
+                    Spacer()
+                }.padding().background(Color.black.opacity(0.3))
+                Spacer()
+                VStack(spacing: 10) {
+                    Text("لمسة وحدة ترجّع الشاشة السوداء.").foregroundColor(Color(white: 0.85))
+                    Text("اضغط ٣ أصابع ٣ مرات ليوقف ويحفظ ويسكّر.").font(.system(size: 15, weight: .bold)).foregroundColor(.white)
+                }.padding(18).frame(maxWidth: .infinity)
+                .background(Color.black.opacity(0.45)).padding(.bottom, 40)
             }
-            Spacer()
-            VStack(spacing: 12) {
-                Button(action: { m.goBlack() }) {
-                    Text("شاشة سوداء")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 16)
-                        .background(RoundedRectangle(cornerRadius: 20).fill(accent))
-                }
-                Button(action: { m.flip(); m.showOverlay() }) {
-                    Text("بدّل الكاميرا")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 16)
-                        .background(RoundedRectangle(cornerRadius: 20).fill(Color(white: 0.16)))
-                }
-                Button(action: { m.stopCamera() }) {
-                    Text("إيقاف الكاميرا")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(.red)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 16)
-                        .background(RoundedRectangle(cornerRadius: 20).fill(Color(white: 0.16)))
-                }
-            }
-            .padding(.horizontal, 30)
-            Text("ترجع الشاشة سوداء لحالها بعد ثوانٍ.")
-                .font(.system(size: 13))
-                .foregroundColor(.gray)
-                .padding(.bottom, 30)
+        }
+    }
+    func timeStr(_ s: Int) -> String { String(format: "%02d:%02d", s / 60, s % 60) }
+}
+
+struct SavedView: View {
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 64)).foregroundColor(zaccent)
+            Text("تم الحفظ في الصور").font(.system(size: 22, weight: .bold)).foregroundColor(.white)
+            Text("يسكّر التطبيق الآن…").foregroundColor(.gray)
+        }
+    }
+}
+
+// MARK: - helpers
+
+struct CameraPreview: UIViewRepresentable {
+    let session: AVCaptureSession
+    func makeUIView(context: Context) -> PreviewUIView {
+        let v = PreviewUIView()
+        v.previewLayer.session = session
+        v.previewLayer.videoGravity = .resizeAspectFill
+        return v
+    }
+    func updateUIView(_ v: PreviewUIView, context: Context) {
+        if v.previewLayer.session !== session { v.previewLayer.session = session }
+    }
+    final class PreviewUIView: UIView {
+        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+        var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+    }
+}
+
+/// A full-screen tap recognizer for three fingers tapped three times.
+struct ThreeFingerTap: UIViewRepresentable {
+    let action: () -> Void
+    func makeCoordinator() -> C { C(action) }
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.backgroundColor = .clear
+        let g = UITapGestureRecognizer(target: context.coordinator, action: #selector(C.fire))
+        g.numberOfTapsRequired = 3
+        g.numberOfTouchesRequired = 3
+        v.addGestureRecognizer(g)
+        return v
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {}
+    final class C: NSObject { let a: () -> Void; init(_ a: @escaping () -> Void) { self.a = a }; @objc func fire() { a() } }
+}
+
+struct CoverPicker: UIViewControllerRepresentable {
+    let done: (UIImage?) -> Void
+    func makeCoordinator() -> C { C(done) }
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var cfg = PHPickerConfiguration(); cfg.filter = .images; cfg.selectionLimit = 1
+        let p = PHPickerViewController(configuration: cfg); p.delegate = context.coordinator; return p
+    }
+    func updateUIViewController(_ c: PHPickerViewController, context: Context) {}
+    final class C: NSObject, PHPickerViewControllerDelegate {
+        let done: (UIImage?) -> Void
+        init(_ done: @escaping (UIImage?) -> Void) { self.done = done }
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            picker.dismiss(animated: true)
+            guard let p = results.first?.itemProvider, p.canLoadObject(ofClass: UIImage.self) else { return }
+            p.loadObject(ofClass: UIImage.self) { obj, _ in DispatchQueue.main.async { self.done(obj as? UIImage) } }
         }
     }
 }

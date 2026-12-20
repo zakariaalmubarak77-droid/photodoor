@@ -102,9 +102,9 @@ jobs:
             "$CH" --headless=new --disable-gpu --no-first-run --window-size=1400,900 --virtual-time-budget=8000 --screenshot="$PWD/shots/photodoor-laptop.png" "$B/?k=665858" || true
           fi
           xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
-      - name: ZaCam test on the simulator
+      - name: ZaCam screenshots on the simulator
         continue-on-error: true
-        timeout-minutes: 20
+        timeout-minutes: 15
         run: |
           set -x
           mkdir -p shots
@@ -117,59 +117,14 @@ jobs:
             xcrun simctl boot "$UDID" || true
             xcrun simctl bootstatus "$UDID" -b
           fi
-          xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
           xcrun simctl install "$UDID" "$APP"
-          for s in idle overlay denied; do
+          for s in setup cover image controls saved denied; do
             xcrun simctl terminate "$UDID" com.zakaria.zacam || true
             xcrun simctl launch "$UDID" com.zakaria.zacam -shot $s
             sleep 5
             xcrun simctl io "$UDID" screenshot "shots/zacam-$s.png"
           done
           xcrun simctl terminate "$UDID" com.zakaria.zacam || true
-          xcrun simctl launch "$UDID" com.zakaria.zacam -demo
-          sleep 6
-          xcrun simctl io "$UDID" screenshot "shots/zacam-black.png"
-          B=http://127.0.0.1:8081
-          T=shots/zacam-test.txt
-          {
-            echo "who: $(curl -s -m 5 $B/who)"
-            echo "status without pin: $(curl -s -m 5 -o /dev/null -w '%{http_code}' $B/status)"
-            curl -s -m 5 -c jar -b jar -L "$B/?k=665858" -o page.html
-            echo "page has buttons: $(grep -c 'id="rec"' page.html)"
-            echo "status: $(curl -s -m 5 -b jar $B/status)"
-            curl -s -m 5 -b jar -D h1.txt "$B/frame?after=0" -o f1.jpg
-            echo "frame 1: $(head -1 h1.txt) $(grep -i x-frame h1.txt) $(file -b f1.jpg)"
-            N=$(grep -i x-frame h1.txt | tr -dc 0-9)
-            curl -s -m 5 -b jar -D h2.txt "$B/frame?after=$N" -o f2.jpg
-            echo "frame 2: $(grep -i x-frame h2.txt)"
-            echo "front: $(curl -s -m 5 -b jar "$B/cmd?c=front")"
-            echo "back: $(curl -s -m 5 -b jar "$B/cmd?c=back")"
-            echo "quality 4K: $(curl -s -m 5 -b jar "$B/cmd?c=q2160")"
-            sleep 1
-            curl -s -m 8 -b jar "$B/frame?after=0" -o f4k.jpg
-            echo "frame at 4K: $(file -b f4k.jpg | grep -o '[0-9]*x[0-9]*, components')"
-            echo "quality 720: $(curl -s -m 5 -b jar "$B/cmd?c=q720")"
-            sleep 1
-            curl -s -m 8 -b jar "$B/frame?after=0" -o f720.jpg
-            echo "frame at 720: $(file -b f720.jpg | grep -o '[0-9]*x[0-9]*, components')"
-            echo "quality back to 4K: $(curl -s -m 5 -b jar "$B/cmd?c=q2160")"
-            curl -s -m 8 -b jar $B/photo -o photo.jpg
-            echo "photo: $(file -b photo.jpg)"
-            echo "stop: $(curl -s -m 5 -b jar "$B/cmd?c=stop")"
-            echo "frame when stopped: $(curl -s -m 5 -b jar -o /dev/null -w '%{http_code}' "$B/frame?after=0")"
-            echo "start: $(curl -s -m 5 -b jar "$B/cmd?c=start")"
-            sleep 2
-            curl -s -m 5 -b jar -D h3.txt "$B/frame?after=0" -o f3.jpg
-            echo "frame after start: $(head -1 h3.txt)"
-          } > $T 2>&1
-          cat $T
-          cp f1.jpg shots/zacam-frame.jpg || true
-          cp photo.jpg shots/zacam-photo.jpg || true
-          CH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-          if [ -x "$CH" ]; then
-            "$CH" --headless=new --disable-gpu --no-first-run --window-size=1280,860 --virtual-time-budget=8000 --screenshot="$PWD/shots/zacam-laptop.png" "$B/?k=665858" || true
-          fi
-          xcrun simctl io "$UDID" screenshot "shots/zacam-black-after.png"
           ls -la shots | grep zacam
       - name: Publish IPA to dist branch
         run: |

@@ -41,14 +41,15 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 
 ## ZaCam (second app, same repo)
 - Target `ZaCam` in `project.yml`, code in `ZaCam/`, bundle id `com.zakaria.zacam`, published to `dist` as `ZaCam.ipa`.
-- Turns a phone into a camera watched from the laptop: server on port 8081 (plain NWListener, no Bonjour), same PIN 665858
-  (cookie `zc`, or open `/?k=<pin>`). Routes: `/who` (open), `/`, `/status`, `/frame?after=N` (long-poll JPEG), `/photo`, `/cmd?c=start|stop|front|back|q2160|q1080|q720|q480`.
-- Quality: the owner wants the highest by default (4K, 10 fps) and lowers it himself on the laptop page. No flash button, no sound.
-  Photos come from the video frame (no shutter sound on the phone).
-- The phone screen goes black (brightness 0) while the camera runs; tap shows controls. iOS stops the camera in the background and always shows the green camera dot.
-- Recording and photos are made in the laptop's Chrome (MediaRecorder on a canvas) and saved there only; nothing is stored on the phone.
-- `-shot idle|overlay|denied` and `-demo` (drawn frames, server running) are used by the workflow's ZaCam test step.
-- Zajobb (the owner's laptop program, not in this repo) has a "الكاميرا" button that scans port 8081 and opens the page.
+- On-phone video recorder (rebuilt 20 Dec 2026, was a laptop-streamed camera before). No server, no Bonjour, no laptop page.
+- `Recorder` (Camera.swift): AVCaptureSession + AVCaptureMovieFileOutput, video only (NO audio, no torch/flash), front/back,
+  quality 4K/1080p/720p. Records to a temp .mov, then saves to the Photos library (add-only permission). On background it
+  stops and saves so nothing is lost.
+- `ZaCamApp.swift`: setup screen (live preview, pick camera/quality, choose black screen or a cover picture via PHPicker,
+  big "ابدأ التسجيل"). Recording only starts when the owner presses record. While recording the screen shows black
+  (brightness 0) or the chosen picture; one tap shows the live controls; a 3-finger triple tap (`ThreeFingerTap`) stops,
+  saves to Photos, then `exit(0)` closes the app. iOS still shows the green camera dot and stops the camera when locked.
+- `-shot setup|cover|image|controls|saved|denied` drives the workflow screenshots; `-demo`/simulator skip the real camera.
 
 ## Picsart API
 - Local photos are first uploaded to `https://upload.picsart.com/v2/files` (multipart: `file`, `type=editing-temp`,
