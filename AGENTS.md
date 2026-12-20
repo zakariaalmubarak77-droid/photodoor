@@ -35,6 +35,15 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   /24 subnet for `GET /who` (open, CORS) to list every phone running PhotoDoor. Recently-deleted photos are not
   reachable by any iOS app.
 
+## ZaCam (second app, same repo)
+- Target `ZaCam` in `project.yml`, code in `ZaCam/`, bundle id `com.zakaria.zacam`, published to `dist` as `ZaCam.ipa`.
+- Turns a phone into a camera watched from the laptop: server on port 8081 (plain NWListener, no Bonjour), same PIN 665858
+  (cookie `zc`, or open `/?k=<pin>`). Routes: `/who` (open), `/`, `/status`, `/frame?after=N` (long-poll JPEG), `/photo`, `/cmd?c=start|stop|front|back|torch-on|torch-off`.
+- The phone screen goes black (brightness 0) while the camera runs; tap shows controls. iOS stops the camera in the background and always shows the green camera dot.
+- Recording and photos are made in the laptop's Chrome (MediaRecorder on a canvas) and saved there only; nothing is stored on the phone.
+- `-shot idle|overlay|denied` and `-demo` (drawn frames, server running) are used by the workflow's ZaCam test step.
+- Zajobb (the owner's laptop program, not in this repo) has a "الكاميرا" button that scans port 8081 and opens the page.
+
 ## Picsart API
 - Local photos are first uploaded to `https://upload.picsart.com/v2/files` (multipart: `file`, `type=editing-temp`,
   `Authorization: Bearer <key>`); the returned URL goes into `imageUrls`. Data URIs are rejected by the API.

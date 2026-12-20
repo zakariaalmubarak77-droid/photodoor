@@ -19,18 +19,28 @@ jobs:
           set -o pipefail
           xcodebuild -project PhotoDoor.xcodeproj -scheme PhotoDoor -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error:|warning: unre|BUILD|\*\*" || true
           test -d build/Build/Products/Release-iphoneos/PhotoDoor.app
+      - name: Build ZaCam
+        run: |
+          set -o pipefail
+          xcodebuild -project PhotoDoor.xcodeproj -scheme ZaCam -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee zacam-build.log | grep -E "error:|warning: unre|BUILD|\*\*" || true
+          test -d build/Build/Products/Release-iphoneos/ZaCam.app
       - name: Package IPA
         run: |
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/PhotoDoor.app Payload/
           zip -qry PhotoDoor.ipa Payload
+          mkdir zc && mkdir zc/Payload
+          cp -R build/Build/Products/Release-iphoneos/ZaCam.app zc/Payload/
+          (cd zc && zip -qry ../ZaCam.ipa Payload)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: PhotoDoor
           path: |
             PhotoDoor.ipa
+            ZaCam.ipa
             build.log
+            zacam-build.log
       - name: Simulator screenshots
         continue-on-error: true
         timeout-minutes: 25
@@ -54,9 +64,71 @@ jobs:
           done
           sips -Z 1100 shots/*.png >/dev/null
           ls -la shots
+      - name: ZaCam test on the simulator
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          set -x
+          mkdir -p shots
+          xcodebuild -project PhotoDoor.xcodeproj -scheme ZaCam -configuration Debug -sdk iphonesimulator -derivedDataPath simbuild CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD" || true
+          APP=simbuild/Build/Products/Debug-iphonesimulator/ZaCam.app
+          test -d "$APP"
+          UDID=$(xcrun simctl list devices booted -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; c=[x for v in d.values() for x in v]; print(c[0]['udid'] if c else '')")
+          if [ -z "$UDID" ]; then
+            UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; c=[x for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']]; print(c[-1]['udid'])")
+            xcrun simctl boot "$UDID" || true
+            xcrun simctl bootstatus "$UDID" -b
+          fi
+          xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
+          xcrun simctl install "$UDID" "$APP"
+          for s in idle overlay denied; do
+            xcrun simctl terminate "$UDID" com.zakaria.zacam || true
+            xcrun simctl launch "$UDID" com.zakaria.zacam -shot $s
+            sleep 5
+            xcrun simctl io "$UDID" screenshot "shots/zacam-$s.png"
+          done
+          xcrun simctl terminate "$UDID" com.zakaria.zacam || true
+          xcrun simctl launch "$UDID" com.zakaria.zacam -demo
+          sleep 6
+          xcrun simctl io "$UDID" screenshot "shots/zacam-black.png"
+          B=http://127.0.0.1:8081
+          T=shots/zacam-test.txt
+          {
+            echo "who: $(curl -s -m 5 $B/who)"
+            echo "status without pin: $(curl -s -m 5 -o /dev/null -w '%{http_code}' $B/status)"
+            curl -s -m 5 -c jar -b jar -L "$B/?k=665858" -o page.html
+            echo "page has buttons: $(grep -c 'id="rec"' page.html)"
+            echo "status: $(curl -s -m 5 -b jar $B/status)"
+            curl -s -m 5 -b jar -D h1.txt "$B/frame?after=0" -o f1.jpg
+            echo "frame 1: $(head -1 h1.txt) $(grep -i x-frame h1.txt) $(file -b f1.jpg)"
+            N=$(grep -i x-frame h1.txt | tr -dc 0-9)
+            curl -s -m 5 -b jar -D h2.txt "$B/frame?after=$N" -o f2.jpg
+            echo "frame 2: $(grep -i x-frame h2.txt)"
+            echo "front: $(curl -s -m 5 -b jar "$B/cmd?c=front")"
+            echo "torch on front: $(curl -s -m 5 -b jar "$B/cmd?c=torch-on")"
+            echo "back: $(curl -s -m 5 -b jar "$B/cmd?c=back")"
+            echo "torch on back: $(curl -s -m 5 -b jar "$B/cmd?c=torch-on")"
+            curl -s -m 8 -b jar $B/photo -o photo.jpg
+            echo "photo: $(file -b photo.jpg)"
+            echo "stop: $(curl -s -m 5 -b jar "$B/cmd?c=stop")"
+            echo "frame when stopped: $(curl -s -m 5 -b jar -o /dev/null -w '%{http_code}' "$B/frame?after=0")"
+            echo "start: $(curl -s -m 5 -b jar "$B/cmd?c=start")"
+            sleep 2
+            curl -s -m 5 -b jar -D h3.txt "$B/frame?after=0" -o f3.jpg
+            echo "frame after start: $(head -1 h3.txt)"
+          } > $T 2>&1
+          cat $T
+          cp f1.jpg shots/zacam-frame.jpg || true
+          cp photo.jpg shots/zacam-photo.jpg || true
+          CH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          if [ -x "$CH" ]; then
+            "$CH" --headless=new --disable-gpu --no-first-run --window-size=1280,860 --virtual-time-budget=8000 --screenshot="$PWD/shots/zacam-laptop.png" "$B/?k=665858" || true
+          fi
+          xcrun simctl io "$UDID" screenshot "shots/zacam-black-after.png"
+          ls -la shots | grep zacam
       - name: Publish IPA to dist branch
         run: |
-          mkdir dist && cp PhotoDoor.ipa dist/ && (cp -R shots dist/ 2>/dev/null || true) && cd dist
+          mkdir dist && cp PhotoDoor.ipa dist/ && (cp ZaCam.ipa dist/ 2>/dev/null || true) && (cp -R shots dist/ 2>/dev/null || true) && cd dist
           git init -q -b dist
           git config user.name "build"
           git config user.email "build@users.noreply.github.com"
