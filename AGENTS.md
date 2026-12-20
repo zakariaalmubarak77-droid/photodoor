@@ -34,6 +34,10 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   The laptop page (`Web.gallery`) has tabs all / photos / videos / hidden, and a device menu: the browser scans the
   /24 subnet for `GET /who` (open, CORS) to list every phone running PhotoDoor. Recently-deleted photos are not
   reachable by any iOS app.
+  Selection on the laptop page: drag with the right mouse button (or left while "تحديد" is on) draws a box, Shift+click selects a range,
+  Ctrl+click toggles one, plus select-all and select-month. "تنزيل المحدد" posts the ids to `POST /api/zip` and downloads one streamed
+  ZIP from `/zip?job=` (`Sources/Zip.swift`, stored entries, ZIP64 when needed). `/?k=<pin>` logs the browser in.
+  `-shot <screen> -servertest` starts the server with drawn stand-in photos; the workflow tests the page and the ZIP with it.
 
 ## ZaCam (second app, same repo)
 - Target `ZaCam` in `project.yml`, code in `ZaCam/`, bundle id `com.zakaria.zacam`, published to `dist` as `ZaCam.ipa`.

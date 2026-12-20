@@ -101,7 +101,14 @@ enum LaptopShare {
     }
 
     static func apply() {
-        if Shot.active { return }
+        if Shot.active {
+            // The workflow tests the laptop page against the real server with drawn stand-in photos.
+            if ProcessInfo.processInfo.arguments.contains("-servertest") {
+                PhotoServer.shared.testMode = true
+                PhotoServer.shared.start()
+            }
+            return
+        }
         if isOn {
             PhotoServer.shared.start()
             KeepAlive.shared.start()
@@ -300,6 +307,7 @@ struct RootView: View {
         .onAppear {
             if Shot.active {
                 runShot()
+                LaptopShare.apply()
             } else {
                 PhotoLib.shared.request()
                 model.boot()

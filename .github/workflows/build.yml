@@ -64,6 +64,43 @@ jobs:
           done
           sips -Z 1100 shots/*.png >/dev/null
           ls -la shots
+      - name: PhotoDoor laptop page test on the simulator
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          set -x
+          mkdir -p shots
+          APP=simbuild/Build/Products/Debug-iphonesimulator/PhotoDoor.app
+          test -d "$APP"
+          UDID=$(xcrun simctl list devices booted -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; c=[x for v in d.values() for x in v]; print(c[0]['udid'] if c else '')")
+          xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
+          xcrun simctl launch "$UDID" com.zakaria.photodoor -shot settings -servertest
+          sleep 6
+          B=http://127.0.0.1:8080
+          T=shots/photodoor-test.txt
+          {
+            echo "who: $(curl -s -m 5 $B/who)"
+            echo "list without pin: $(curl -s -m 5 -o /dev/null -w '%{http_code}' "$B/api/list")"
+            curl -s -m 5 -c pj -b pj -L "$B/?k=665858" -o gal.html
+            echo "page: $(grep -c 'id="zipbtn"' gal.html)"
+            echo "list: $(curl -s -m 5 -b pj "$B/api/list?kind=a&offset=0&limit=3")"
+            curl -s -m 10 -b pj "$B/thumb?s=512&id=mock-1" -o t.jpg
+            echo "thumb 512: $(file -b t.jpg | grep -o '[0-9]*x[0-9]*, components')"
+            J=$(curl -s -m 5 -b pj -X POST -H 'Content-Type: text/plain' --data-binary $'mock-1\nmock-2\nmock-3\nmock-2\nmock-9' "$B/api/zip")
+            echo "zip job: $J"
+            JOB=$(echo "$J" | python3 -c "import json,sys; print(json.load(sys.stdin)['job'])")
+            curl -s -m 60 -b pj -D zh.txt "$B/zip?job=$JOB" -o test.zip
+            echo "zip headers: $(grep -i 'content-disposition' zh.txt)"
+            echo "zip test:"; unzip -l test.zip; unzip -t test.zip | tail -1
+            python3 -c "import zipfile; z=zipfile.ZipFile('test.zip'); print('python zip check:', z.testzip(), z.namelist())"
+            echo "zip job used twice: $(curl -s -m 5 -b pj -o /dev/null -w '%{http_code}' "$B/zip?job=$JOB")"
+          } > $T 2>&1
+          cat $T
+          CH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          if [ -x "$CH" ]; then
+            "$CH" --headless=new --disable-gpu --no-first-run --window-size=1400,900 --virtual-time-budget=8000 --screenshot="$PWD/shots/photodoor-laptop.png" "$B/?k=665858" || true
+          fi
+          xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
       - name: ZaCam test on the simulator
         continue-on-error: true
         timeout-minutes: 20

@@ -16,6 +16,10 @@ final class PhotoServer {
 
     let pin: String = "665858"
 
+    /// Automatic tests on the simulator: drawn stand-in photos instead of the library (no photo access there).
+    var testMode = false
+    private var zipJobs: [String: [String]] = [:]
+
     private lazy var cacheDir: URL = {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pdcache", isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
@@ -81,7 +85,14 @@ final class PhotoServer {
             if let d = data { buf.append(d) }
             if let r = buf.range(of: Data("\r\n\r\n".utf8)) {
                 let head = String(decoding: buf.subdata(in: buf.startIndex..<r.lowerBound), as: UTF8.self)
-                self.handle(c, head)
+                let need = PhotoServer.contentLength(head)
+                let have = buf.distance(from: r.upperBound, to: buf.endIndex)
+                if need > 0 && have < need && need <= 4_000_000 && !isComplete && error == nil {
+                    self.read(c, buf)
+                    return
+                }
+                let body = need > 0 ? buf.subdata(in: r.upperBound..<buf.index(r.upperBound, offsetBy: min(need, have))) : Data()
+                self.handle(c, head, body)
             } else if isComplete || error != nil || buf.count > 65536 {
                 c.cancel()
             } else {
@@ -90,13 +101,24 @@ final class PhotoServer {
         }
     }
 
-    private func handle(_ c: NWConnection, _ head: String) {
+    private static func contentLength(_ head: String) -> Int {
+        for line in head.components(separatedBy: "\r\n") {
+            let l = line.lowercased()
+            if l.hasPrefix("content-length:") {
+                return Int(l.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)) ?? 0
+            }
+        }
+        return 0
+    }
+
+    private func handle(_ c: NWConnection, _ head: String, _ body: Data) {
         let lines = head.components(separatedBy: "\r\n")
         let first = (lines.first ?? "").components(separatedBy: " ")
-        guard first.count >= 2, first[0] == "GET" else {
+        guard first.count >= 2, first[0] == "GET" || first[0] == "POST" else {
             sendText(c, status: "405 Method Not Allowed", text: "GET only")
             return
         }
+        let method = first[0]
         var headers: [String: String] = [:]
         for line in lines.dropFirst() {
             if let idx = line.firstIndex(of: ":") {
@@ -127,6 +149,13 @@ final class PhotoServer {
             return
         }
 
+        // Opening /?k=<pin> logs the browser in (Zajobb and the tests open the page this way).
+        if path == "/", let k = query["k"], k == pin {
+            send(c, status: "302 Found", type: "text/plain; charset=utf-8", body: Data("ok".utf8),
+                 extra: ["Location: /", "Set-Cookie: pd=\(pin); Path=/; Max-Age=31536000; SameSite=Lax"])
+            return
+        }
+
         let cookie = headers["cookie"] ?? ""
         let authed = cookie.contains("pd=\(pin)")
         if !authed {
@@ -138,13 +167,39 @@ final class PhotoServer {
             return
         }
 
+        if method == "POST" {
+            if path == "/api/zip" {
+                let ids = String(decoding: body, as: UTF8.self)
+                    .components(separatedBy: "\n")
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                let token = UUID().uuidString
+                lock.lock(); zipJobs[token] = ids; lock.unlock()
+                let data = (try? JSONSerialization.data(withJSONObject: ["job": token, "count": ids.count], options: [])) ?? Data("{}".utf8)
+                send(c, type: "application/json; charset=utf-8", body: data, extra: ["Cache-Control: no-store"])
+            } else {
+                sendText(c, status: "405 Method Not Allowed", text: "no")
+            }
+            return
+        }
+
         switch path {
         case "/":
             send(c, type: "text/html; charset=utf-8", body: Data(Web.gallery.utf8))
+        case "/zip":
+            lock.lock()
+            let ids = zipJobs.removeValue(forKey: query["job"] ?? "")
+            lock.unlock()
+            if let ids = ids {
+                runZip(c, ids: ids)
+            } else {
+                sendText(c, status: "404 Not Found", text: "no job")
+            }
         case "/api/list":
             list(c, query)
         case "/thumb":
-            image(c, query, size: 320, fill: true, quality: 0.7)
+            let s = CGFloat(min(800, max(128, Int(query["s"] ?? "") ?? 320)))
+            image(c, query, size: s, fill: true, quality: 0.78)
         case "/view":
             image(c, query, size: 2400, fill: false, quality: 0.88)
         case "/full":
@@ -209,6 +264,29 @@ final class PhotoServer {
     }
 
     private func list(_ c: NWConnection, _ query: [String: String]) {
+        if testMode {
+            let kind = query["kind"] ?? "a"
+            let offset = max(0, Int(query["offset"] ?? "0") ?? 0)
+            let limit = min(500, max(1, Int(query["limit"] ?? "200") ?? 200))
+            var all: [[String: Any]] = []
+            if kind != "h" {
+                let now = Date().timeIntervalSince1970
+                for i in 0..<140 {
+                    let video = i % 7 == 3
+                    if kind == "v" && !video { continue }
+                    if kind == "i" && video { continue }
+                    var item: [String: Any] = ["id": "mock-\(i)", "t": video ? "v" : "i", "d": Int(now) - i * 86400 * 3]
+                    if video { item["s"] = 15 + i }
+                    all.append(item)
+                }
+            }
+            let end = min(all.count, offset + limit)
+            let items = offset < end ? Array(all[offset..<end]) : []
+            let payload: [String: Any] = ["total": all.count, "offset": offset, "items": items]
+            let data = (try? JSONSerialization.data(withJSONObject: payload, options: [])) ?? Data("{}".utf8)
+            send(c, type: "application/json; charset=utf-8", body: data, extra: ["Cache-Control: no-store"])
+            return
+        }
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard status == .authorized || status == .limited else {
             sendText(c, status: "503 Service Unavailable", text: "no photo permission")
@@ -238,6 +316,11 @@ final class PhotoServer {
     }
 
     private func image(_ c: NWConnection, _ query: [String: String], size: CGFloat, fill: Bool, quality: CGFloat) {
+        if testMode, let id = query["id"], id.hasPrefix("mock-") {
+            let img = PhotoServer.mockImage(id, size: fill ? CGSize(width: size, height: size) : CGSize(width: size * 0.75, height: size))
+            send(c, type: "image/jpeg", body: img.jpegData(compressionQuality: quality) ?? Data())
+            return
+        }
         guard let a = asset(query) else {
             sendText(c, status: "404 Not Found", text: "no asset")
             return
@@ -270,33 +353,57 @@ final class PhotoServer {
     // MARK: original files
 
     private func full(_ c: NWConnection, _ query: [String: String], range: String?) {
-        guard let a = asset(query) else {
+        guard let id = query["id"], !id.isEmpty else {
             sendText(c, status: "404 Not Found", text: "no asset")
+            return
+        }
+        let download = query["dl"] == "1"
+        original(id: id) { [weak self] url, name, _, _ in
+            guard let self = self else { c.cancel(); return }
+            if let url = url {
+                self.sendFile(c, url: url, name: name, range: range, download: download)
+            } else {
+                self.sendText(c, status: name.isEmpty ? "404 Not Found" : "500 Internal Server Error", text: "could not fetch original")
+            }
+        }
+    }
+
+    /// The original file of one photo or video, copied from the library (or iCloud) into the cache.
+    /// `created` is true when this call made the copy, so a ZIP download can remove it again.
+    private func original(id: String, completion: @escaping (URL?, String, Date?, Bool) -> Void) {
+        if testMode && id.hasPrefix("mock-") {
+            let n = Int(id.dropFirst(5)) ?? 0
+            let name = String(format: "IMG_%04d.JPG", n)
+            let url = cacheDir.appendingPathComponent(id + ".jpg")
+            let data = PhotoServer.mockImage(id, size: CGSize(width: 1200, height: 1600)).jpegData(compressionQuality: 0.85) ?? Data()
+            try? data.write(to: url)
+            completion(url, name, Date().addingTimeInterval(Double(-n * 86400 * 3)), true)
+            return
+        }
+        let o = PHFetchOptions()
+        o.includeHiddenAssets = true
+        guard let a = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: o).firstObject else {
+            completion(nil, "", nil, false)
             return
         }
         let resources = PHAssetResource.assetResources(for: a)
         let wanted: PHAssetResourceType = a.mediaType == .video ? .video : .photo
         guard let res = resources.first(where: { $0.type == wanted }) ?? resources.first else {
-            sendText(c, status: "404 Not Found", text: "no resource")
+            completion(nil, "", a.creationDate, false)
             return
         }
         let name = res.originalFilename
-        let download = query["dl"] == "1"
+        let date = a.creationDate
         let key = a.localIdentifier.replacingOccurrences(of: "/", with: "_") + "_" + name
         let url = cacheDir.appendingPathComponent(key)
 
         if FileManager.default.fileExists(atPath: url.path) {
-            sendFile(c, url: url, name: name, range: range, download: download)
+            completion(url, name, date, false)
             return
         }
 
-        let waiter: (Bool) -> Void = { [weak self] ok in
-            guard let self = self else { c.cancel(); return }
-            if ok {
-                self.sendFile(c, url: url, name: name, range: range, download: download)
-            } else {
-                self.sendText(c, status: "500 Internal Server Error", text: "could not fetch original")
-            }
+        let waiter: (Bool) -> Void = { ok in
+            completion(ok ? url : nil, name, date, true)
         }
         lock.lock()
         if pending[key] != nil {
@@ -331,6 +438,74 @@ final class PhotoServer {
             self.queue.async {
                 for w in waiters { w(ok) }
             }
+        }
+    }
+
+    // MARK: ZIP of the chosen photos
+
+    private func runZip(_ c: NWConnection, ids: [String]) {
+        let z = ZipStream(c)
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyy-MM-dd_HH-mm"
+        z.begin(filename: "PhotoDoor-\(df.string(from: Date())).zip") { [weak self] ok in
+            guard let self = self, ok else { c.cancel(); return }
+            self.zipNext(c, z, ids, 0)
+        }
+    }
+
+    private func zipNext(_ c: NWConnection, _ z: ZipStream, _ ids: [String], _ i: Int) {
+        if i >= ids.count {
+            let finish = { z.finish { _ in c.cancel() } }
+            if z.failed.isEmpty {
+                finish()
+            } else {
+                let text = "هذه الملفات ما قدر الهاتف يجيبها (غالباً من iCloud):\n\n" + z.failed.joined(separator: "\n") + "\n"
+                let url = cacheDir.appendingPathComponent("failed-\(UUID().uuidString).txt")
+                try? Data(text.utf8).write(to: url)
+                z.addFile(url, name: "لم-ينزل.txt", date: Date()) { _ in
+                    try? FileManager.default.removeItem(at: url)
+                    finish()
+                }
+            }
+            return
+        }
+        original(id: ids[i]) { [weak self] url, name, date, created in
+            guard let self = self else { c.cancel(); return }
+            guard let url = url else {
+                z.markFailed(name.isEmpty ? ids[i] : name)
+                self.queue.async { self.zipNext(c, z, ids, i + 1) }
+                return
+            }
+            z.addFile(url, name: name, date: date ?? Date()) { ok in
+                if created { try? FileManager.default.removeItem(at: url) }
+                if ok {
+                    self.queue.async { self.zipNext(c, z, ids, i + 1) }
+                } else {
+                    c.cancel()
+                }
+            }
+        }
+    }
+
+    static func mockImage(_ id: String, size: CGSize) -> UIImage {
+        let n = Int(id.dropFirst(5)) ?? 0
+        let hue = CGFloat((n * 37) % 360) / 360
+        let f = UIGraphicsImageRendererFormat()
+        f.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: f).image { ctx in
+            UIColor(hue: hue, saturation: 0.45, brightness: 0.75, alpha: 1).setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            UIColor(hue: hue, saturation: 0.6, brightness: 0.5, alpha: 1).setFill()
+            ctx.cgContext.fillEllipse(in: CGRect(x: size.width * 0.15, y: size.height * 0.45, width: size.width * 0.7, height: size.width * 0.7))
+            let p = NSMutableParagraphStyle()
+            p.alignment = .center
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: size.width * 0.22, weight: .bold),
+                .foregroundColor: UIColor.white,
+                .paragraphStyle: p,
+            ]
+            ("\(n)" as NSString).draw(in: CGRect(x: 0, y: size.height * 0.12, width: size.width, height: size.width * 0.3), withAttributes: attrs)
         }
     }
 

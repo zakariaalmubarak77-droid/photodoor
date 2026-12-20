@@ -586,7 +586,7 @@ struct SettingsScreen: View {
                     spendCard
                     lookCard
                     laptopCard
-                    Text("PhotoDoor 10.0")
+                    Text("PhotoDoor 11.0")
                         .font(.footnote)
                         .foregroundColor(Theme.sub)
                         .padding(.top, 4)
