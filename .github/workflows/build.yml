@@ -73,6 +73,7 @@ jobs:
           APP=simbuild/Build/Products/Debug-iphonesimulator/PhotoDoor.app
           test -d "$APP"
           UDID=$(xcrun simctl list devices booted -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; c=[x for v in d.values() for x in v]; print(c[0]['udid'] if c else '')")
+          xcrun simctl install "$UDID" "$APP"
           xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
           xcrun simctl launch "$UDID" com.zakaria.photodoor -shot settings -servertest
           sleep 6
