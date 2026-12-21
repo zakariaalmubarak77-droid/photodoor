@@ -185,9 +185,8 @@ final class CamModel: ObservableObject {
     func phase(_ p: ScenePhase) {
         switch p {
         case .background:
+            // iOS stops the camera on its own when backgrounded; the recorder's delegate still saves what was captured.
             restoreBrightness()
-            // iOS stops the camera in the background; stop and SAVE so nothing is lost.
-            if recording { stopSaveClose() }
         case .inactive:
             restoreBrightness()
         case .active:
@@ -219,6 +218,10 @@ struct CamRoot: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
+            // One preview kept mounted the whole time the camera is alive — removing it mid-recording was cutting the video.
+            if m.screen != .saved {
+                CameraPreview(session: m.rec.session).ignoresSafeArea()
+            }
             switch m.screen {
             case .setup: SetupView()
             case .cover: CoverView()
@@ -250,7 +253,6 @@ struct SetupView: View {
 
     var body: some View {
         ZStack {
-            CameraPreview(session: m.rec.session).ignoresSafeArea()
             LinearGradient(colors: [.black.opacity(0.65), .clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
             VStack {
                 HStack {
@@ -325,6 +327,7 @@ struct CoverView: View {
         .contentShape(Rectangle())
     }
 }
+// Covers the preview completely, so the camera keeps recording underneath while the screen looks off.
 
 // MARK: - Controls (after a tap, or while saving)
 
@@ -332,7 +335,6 @@ struct ControlsView: View {
     @EnvironmentObject var m: CamModel
     var body: some View {
         ZStack {
-            CameraPreview(session: m.rec.session).ignoresSafeArea().opacity(0.9)
             LinearGradient(colors: [.black.opacity(0.7), .clear, .black.opacity(0.8)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
             VStack {
                 HStack(spacing: 10) {

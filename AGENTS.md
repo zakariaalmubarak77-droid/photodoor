@@ -50,6 +50,7 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   (brightness 0) or the chosen picture; one tap shows the live controls; a 3-finger triple tap (`ThreeFingerTap`) stops,
   saves to Photos, then `exit(0)` closes the app. iOS still shows the green camera dot and stops the camera when locked.
 - `-shot setup|cover|image|controls|saved|denied` drives the workflow screenshots; `-demo`/simulator skip the real camera.
+- CamRoot keeps ONE `CameraPreview` mounted for setup/cover/controls (the cover view draws black or the picture on top); removing the preview when switching to the black cover was interrupting the 4K recording after a few frames (fixed 2.2). Background no longer force-stops; iOS stops the camera itself and the delegate saves.
 
 ## Picsart API
 - Local photos are first uploaded to `https://upload.picsart.com/v2/files` (multipart: `file`, `type=editing-temp`,
