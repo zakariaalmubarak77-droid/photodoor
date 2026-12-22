@@ -58,7 +58,8 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 - Models run through `POST https://api.picsart.com/workflows/v1/models/submit`, then poll `/{id}/result`.
 - Body shape: `{"params": {"model": "<id>", "params": {...}}}`. Cost comes back in `response.usage.credits` (USD).
 - Verified working: `picsart-sod-v8-2` (remove background). Others are wired from the official SDK types but not all were tested.
-- The API key is typed by the owner in Settings and kept in the Keychain. Never hard-code, log or commit a key.
+- The API key is kept in the Keychain, SYNCED through the owner's iCloud (kSecAttrSynchronizable) so it follows all his phones and survives reinstalls — he enters it once, ever. An older phone-only key is migrated to the synced one on load. Never hard-code, log or commit a key.
+- Settings (v13) shows only the appearance card. No key card, no balance card, no laptop/address card. The key editor is hidden: long-press the version text to paste or change the key (only needed if the key ever changes).
 
 ## Design
 - Light, white, roomy; a single accent colour; tiles `#F4F4F6`; corners 20. Dark mode must keep working (Settings ← المظهر).

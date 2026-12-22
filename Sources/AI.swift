@@ -2,17 +2,20 @@ import Foundation
 import UIKit
 import Security
 
-// MARK: - API key storage (Keychain, stays on this phone only)
+// MARK: - API key storage (Keychain, synced through the owner's iCloud)
+// The key is saved once and follows all his phones through iCloud Keychain, and survives reinstalls,
+// so he never has to type it again. An old phone-only key is migrated to the synced one automatically.
 
 enum KeyStore {
     private static let service = "com.zakaria.photodoor.picsart"
     private static let account = "apikey"
 
-    static func load() -> String {
+    private static func read(synced: Bool) -> String {
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: synced ? kCFBooleanTrue! : kCFBooleanFalse!,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
@@ -24,18 +27,36 @@ enum KeyStore {
         return ""
     }
 
+    static func load() -> String {
+        let synced = read(synced: true)
+        if !synced.isEmpty { return synced }
+        // Migrate a key saved by an older version (phone-only) to the synced store.
+        let local = read(synced: false)
+        if !local.isEmpty { save(local) }
+        return local
+    }
+
     static func save(_ value: String) {
-        let base: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-        SecItemDelete(base as CFDictionary)
+        // Remove both the synced and the old phone-only copies first.
+        for flag in [kCFBooleanTrue!, kCFBooleanFalse!] {
+            let del: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: account,
+                kSecAttrSynchronizable as String: flag
+            ]
+            SecItemDelete(del as CFDictionary)
+        }
         let v = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if v.isEmpty { return }
-        var add = base
-        add[kSecValueData as String] = Data(v.utf8)
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        let add: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: Data(v.utf8),
+            kSecAttrSynchronizable as String: kCFBooleanTrue!,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+        ]
         SecItemAdd(add as CFDictionary, nil)
     }
 }

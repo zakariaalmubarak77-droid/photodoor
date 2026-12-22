@@ -574,6 +574,7 @@ struct SettingsScreen: View {
     @AppStorage(LaptopShare.nameKey) private var deviceName = ""
     @State private var laptopIP = ""
     @State private var key = KeyStore.load()
+    @State private var showKeySheet = false
     @State private var note = ""
     private let looks = ["تلقائي", "فاتح", "داكن"]
 
@@ -582,13 +583,16 @@ struct SettingsScreen: View {
             ScreenHeader(title: "الإعدادات")
             ScrollView {
                 VStack(spacing: 16) {
-                    keyCard
-                    spendCard
                     lookCard
-                    Text("PhotoDoor 12.0")
+                    Text("PhotoDoor 13.0")
                         .font(.footnote)
                         .foregroundColor(Theme.sub)
                         .padding(.top, 4)
+                        // Hidden key editor: long-press the version only if the key ever needs changing.
+                        .onLongPressGesture(minimumDuration: 1.2) {
+                            key = KeyStore.load()
+                            showKeySheet = true
+                        }
                 }
                 .padding(.horizontal, Theme.pad)
                 .padding(.top, 8)
@@ -597,6 +601,38 @@ struct SettingsScreen: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .background(Theme.bg)
+        .sheet(isPresented: $showKeySheet) { keySheet }
+    }
+
+    private var keySheet: some View {
+        VStack(spacing: 16) {
+            Text("مفتاح Picsart").font(.title3.bold()).foregroundColor(Theme.text)
+            Text("المفتاح محفوظ ويتبع كل هواتفك. ما تحتاج تلمسه إلا إذا بدّلته.")
+                .font(.footnote).foregroundColor(Theme.sub).multilineTextAlignment(.center)
+            TextField("الصق المفتاح هنا", text: $key, axis: .vertical)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .lineLimit(1...3)
+                .padding(14)
+                .background(RoundedRectangle(cornerRadius: 14).fill(Theme.tile))
+                .foregroundColor(Theme.text)
+                .environment(\.layoutDirection, .leftToRight)
+            HStack(spacing: 10) {
+                Button("حفظ") { KeyStore.save(key); showKeySheet = false }
+                    .fontWeight(.bold).foregroundColor(.white)
+                    .frame(maxWidth: .infinity).padding(.vertical, 14)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Theme.accent))
+                Button("إغلاق") { showKeySheet = false }
+                    .foregroundColor(Theme.text)
+                    .frame(maxWidth: .infinity).padding(.vertical, 14)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Theme.tile))
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Theme.bg.ignoresSafeArea())
+        .environment(\.layoutDirection, .rightToLeft)
+        .presentationDetents([.height(300)])
     }
 
     private func title(_ text: String, _ icon: String) -> some View {
