@@ -40,8 +40,8 @@ targets:
       path: ZaCam-Info.plist
       properties:
         CFBundleDisplayName: ZaCam
-        CFBundleShortVersionString: "2.4"
-        CFBundleVersion: "7"
+        CFBundleShortVersionString: "2.5"
+        CFBundleVersion: "8"
         UILaunchScreen: {}
         NSCameraUsageDescription: "ZaCam يستعمل الكاميرا عشان يسجّل فيديو على هاتفك."
         NSPhotoLibraryAddUsageDescription: "ZaCam يحفظ الفيديو الذي سجّلته في صور هاتفك."

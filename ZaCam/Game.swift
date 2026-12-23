@@ -1,18 +1,29 @@
 import SwiftUI
 import UIKit
 
-/// A small bubble-popping game shown instead of the black screen while the camera records.
-/// Touches arrive from the full-screen `ThreeFingerTap` layer (window coordinates), so the stop gesture keeps working.
+enum GameKind: Int { case bubbles = 0, numbers = 1 }
+enum SwipeDir { case up, down, left, right }
+
+// MARK: - Dispatch
+
+/// Shown as a cover while recording. The two games take their input from the gesture layer
+/// (`CamModel.gameTap` / `gameSwipe`), so no touch ever reveals the camera.
+struct GameView: View {
+    @EnvironmentObject var m: CamModel
+    var body: some View {
+        Group {
+            if m.gameKind == .numbers { Numbers2048View() } else { BubbleGameView() }
+        }
+    }
+}
+
+// MARK: - Bubble popping game
+
 final class BubbleGame {
     static let shared = BubbleGame()
 
-    struct Bubble {
-        var x: CGFloat, y: CGFloat, r: CGFloat, vy: CGFloat
-        var color: Int
-        var kind: Int          // 0 normal, 1 gold (+5), 2 bomb (do not touch)
-        var phase: CGFloat
-    }
-    struct Pop { var x: CGFloat, y: CGFloat, r: CGFloat, t: Double, color: Color, label: String }
+    struct Bubble { var x, y, r, vy: CGFloat; var color, kind: Int; var phase: CGFloat }
+    struct Pop { var x, y, r: CGFloat; var t: Double; var color: Color; var label: String }
 
     private(set) var bubbles: [Bubble] = []
     private(set) var pops: [Pop] = []
@@ -48,7 +59,6 @@ final class BubbleGame {
         clock += dt
         pops.removeAll { clock - $0.t > 0.45 }
         if over { return }
-
         if clock >= nextSpawn {
             spawn()
             nextSpawn = clock + max(0.95 - Double(score) * 0.012, 0.32) * Double.random(in: 0.8...1.2)
@@ -77,19 +87,13 @@ final class BubbleGame {
     private func loseLife(_ n: Int) {
         lives = max(lives - n, 0)
         if lives == 0 {
-            over = true
-            overAt = clock
-            bubbles = []
+            over = true; overAt = clock; bubbles = []
             if score > best { best = score; UserDefaults.standard.set(best, forKey: "zacamBest") }
         }
     }
 
-    /// A finger touched the screen at `p` (window coordinates).
     func touch(_ p: CGPoint) {
-        if over {
-            if clock - overAt > 0.7 { restart() }
-            return
-        }
+        if over { if clock - overAt > 0.7 { restart() }; return }
         guard let i = bubbles.indices.reversed().first(where: {
             hypot(bubbles[$0].x - p.x, bubbles[$0].y - p.y) <= bubbles[$0].r + 14
         }) else { return }
@@ -111,9 +115,8 @@ final class BubbleGame {
     }
 }
 
-struct GameView: View {
+struct BubbleGameView: View {
     private let game = BubbleGame.shared
-
     var body: some View {
         TimelineView(.animation) { tl in
             Canvas { ctx, size in
@@ -168,7 +171,6 @@ struct GameView: View {
             }
         }
 
-        // Score, lives, best.
         ctx.draw(Text("\(game.score)").font(.system(size: 46, weight: .heavy).monospacedDigit()).foregroundColor(.white),
                  at: CGPoint(x: size.width / 2, y: 92))
         let hearts = String(repeating: "♥", count: game.lives) + String(repeating: "♡", count: 3 - game.lives)
@@ -186,6 +188,164 @@ struct GameView: View {
         } else if game.score == 0 && game.clock < 6 {
             ctx.draw(Text("فرقع البالونات قبل ما تهرب، وابعد عن ✕").font(.system(size: 16, weight: .semibold)).foregroundColor(Color(white: 0.8)),
                      at: CGPoint(x: size.width / 2, y: 140))
+        }
+    }
+}
+
+// MARK: - 2048 numbers game (swipe)
+
+final class Numbers2048: ObservableObject {
+    static let shared = Numbers2048()
+    @Published var grid = [[Int]](repeating: [Int](repeating: 0, count: 4), count: 4)
+    @Published var score = 0
+    @Published var best = UserDefaults.standard.integer(forKey: "zacamBest2048")
+    @Published var over = false
+    @Published var won = false
+
+    func restart() {
+        grid = [[Int]](repeating: [Int](repeating: 0, count: 4), count: 4)
+        score = 0; over = false; won = false
+        spawn(); spawn()
+    }
+
+    func swipe(_ d: SwipeDir) {
+        if over { return }
+        let before = grid
+        switch d {
+        case .left:  for r in 0..<4 { grid[r] = merge(grid[r]) }
+        case .right: for r in 0..<4 { grid[r] = Array(merge(Array(grid[r].reversed())).reversed()) }
+        case .up:    for c in 0..<4 { writeCol(c, merge(col(c))) }
+        case .down:  for c in 0..<4 { writeCol(c, Array(merge(Array(col(c).reversed())).reversed())) }
+        }
+        if grid != before {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            spawn()
+            if score > best { best = score; UserDefaults.standard.set(best, forKey: "zacamBest2048") }
+            if isStuck() { over = true }
+        }
+    }
+
+    private func col(_ c: Int) -> [Int] { (0..<4).map { grid[$0][c] } }
+    private func writeCol(_ c: Int, _ v: [Int]) { for r in 0..<4 { grid[r][c] = v[r] } }
+
+    private func merge(_ line: [Int]) -> [Int] {
+        let a = line.filter { $0 != 0 }
+        var out: [Int] = []
+        var i = 0
+        while i < a.count {
+            if i + 1 < a.count && a[i] == a[i + 1] {
+                let v = a[i] * 2; out.append(v); score += v
+                if v == 2048 { won = true }
+                i += 2
+            } else { out.append(a[i]); i += 1 }
+        }
+        while out.count < 4 { out.append(0) }
+        return out
+    }
+
+    private func spawn() {
+        var empty: [(Int, Int)] = []
+        for r in 0..<4 { for c in 0..<4 where grid[r][c] == 0 { empty.append((r, c)) } }
+        guard let (r, c) = empty.randomElement() else { return }
+        grid[r][c] = Int.random(in: 0..<10) == 0 ? 4 : 2
+    }
+
+    private func isStuck() -> Bool {
+        for r in 0..<4 { for c in 0..<4 {
+            if grid[r][c] == 0 { return false }
+            if c + 1 < 4 && grid[r][c] == grid[r][c + 1] { return false }
+            if r + 1 < 4 && grid[r][c] == grid[r + 1][c] { return false }
+        } }
+        return true
+    }
+
+    static func color(_ v: Int) -> (Color, Color) {
+        switch v {
+        case 2:    return (Color(white: 0.30), .white)
+        case 4:    return (Color(red: 0.36, green: 0.30, blue: 0.52), .white)
+        case 8:    return (Color(red: 0.55, green: 0.30, blue: 0.70), .white)
+        case 16:   return (Color(red: 0.72, green: 0.25, blue: 0.72), .white)
+        case 32:   return (Color(red: 0.90, green: 0.28, blue: 0.55), .white)
+        case 64:   return (Color(red: 0.97, green: 0.42, blue: 0.30), .white)
+        case 128:  return (Color(red: 0.98, green: 0.60, blue: 0.20), .white)
+        case 256:  return (Color(red: 0.98, green: 0.72, blue: 0.14), .white)
+        case 512:  return (Color(red: 0.95, green: 0.80, blue: 0.10), .black)
+        case 1024: return (Color(red: 0.55, green: 0.85, blue: 0.35), .white)
+        default:   return (Color(red: 0.20, green: 0.80, blue: 0.55), .white)
+        }
+    }
+}
+
+struct Numbers2048View: View {
+    @ObservedObject var g = Numbers2048.shared
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.08, green: 0.07, blue: 0.14), Color(red: 0.14, green: 0.08, blue: 0.20)],
+                           startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            VStack(spacing: 18) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("٢٠٤٨").font(.system(size: 30, weight: .heavy)).foregroundColor(.white)
+                        Text("اسحب لتجمع الأرقام").font(.system(size: 13)).foregroundColor(Color(white: 0.7))
+                    }
+                    Spacer()
+                    score("النقاط", g.score)
+                    score("الأفضل", g.best)
+                }
+                GeometryReader { geo in
+                    let side = min(geo.size.width, geo.size.height)
+                    board(side)
+                        .frame(width: side, height: side)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                Text(g.won ? "وصلت ٢٠٤٨! 🎉 كمّل أكثر." : "اسحب ← → ↑ ↓ لدمج المتشابه")
+                    .font(.system(size: 14, weight: .semibold)).foregroundColor(Color(white: 0.75))
+            }
+            .padding(22).padding(.top, 50)
+
+            if g.over {
+                Color.black.opacity(0.55).ignoresSafeArea()
+                VStack(spacing: 14) {
+                    Text("انتهت اللعبة").font(.system(size: 32, weight: .heavy)).foregroundColor(.white)
+                    Text("نقاطك \(g.score)").font(.system(size: 22, weight: .bold)).foregroundColor(zaccent)
+                    Text("المس الشاشة لتبدأ من جديد").font(.system(size: 16)).foregroundColor(Color(white: 0.8))
+                }
+            }
+        }
+        .environment(\.layoutDirection, .leftToRight)
+        .onAppear { if g.grid.flatMap({ $0 }).allSatisfy({ $0 == 0 }) { g.restart() } }
+    }
+
+    func score(_ title: String, _ v: Int) -> some View {
+        VStack(spacing: 2) {
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundColor(Color(white: 0.7))
+            Text("\(v)").font(.system(size: 20, weight: .heavy).monospacedDigit()).foregroundColor(.white)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
+    }
+
+    func board(_ side: CGFloat) -> some View {
+        let gap: CGFloat = 10
+        let cell = (side - gap * 5) / 4
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.06))
+            ForEach(0..<4, id: \.self) { r in
+                ForEach(0..<4, id: \.self) { c in
+                    let v = g.grid[r][c]
+                    let colors = Numbers2048.color(v)
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(v == 0 ? Color.white.opacity(0.05) : colors.0)
+                        .overlay(
+                            Text(v == 0 ? "" : "\(v)")
+                                .font(.system(size: v >= 1000 ? 26 : 32, weight: .heavy))
+                                .minimumScaleFactor(0.5).foregroundColor(colors.1)
+                        )
+                        .frame(width: cell, height: cell)
+                        .offset(x: gap + CGFloat(c) * (cell + gap), y: gap + CGFloat(r) * (cell + gap))
+                        .animation(.spring(response: 0.22, dampingFraction: 0.8), value: v)
+                }
+            }
         }
     }
 }

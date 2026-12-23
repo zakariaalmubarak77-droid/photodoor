@@ -22,6 +22,11 @@ struct ZaCamApp: App {
 
 enum CamScreen { case setup, cover, controls, saved }
 
+/// What the screen shows while the camera records underneath.
+enum Cover: String, CaseIterable {
+    case black, battery, clock, picture, game, web
+}
+
 final class CamModel: ObservableObject {
     static let shared = CamModel()
     let rec = Recorder.shared
@@ -34,10 +39,11 @@ final class CamModel: ObservableObject {
     @Published var failed = false
     @Published var saving = false
     @Published var elapsed = 0
-    @Published var coverImage: UIImage?       // chosen picture shown instead of black
-    @Published var useImageCover = false
-    @Published var useGame = UserDefaults.standard.bool(forKey: "zacamGame")   // play a game instead of black / picture
-    @Published var useWeb = UserDefaults.standard.bool(forKey: "zacamWeb")     // browse the web instead of black / picture
+    @Published var coverImage: UIImage?
+    @Published var cover: Cover = .black
+    @Published var gameKind: GameKind = .bubbles
+    @Published var pin: String = UserDefaults.standard.string(forKey: "zacamPin") ?? ""
+    @Published var askingPin = false          // the stop code pad is up
 
     let shot: String?
     private var booted = false
@@ -53,7 +59,10 @@ final class CamModel: ObservableObject {
         #endif
         if args.contains("-demo") || shot != nil { rec.demo = true }
         front = rec.front; quality = rec.quality
-        if let d = try? Data(contentsOf: coverURL), let img = UIImage(data: d) { coverImage = img; if !useGame && !useWeb { useImageCover = true } }
+        if let d = try? Data(contentsOf: coverURL), let img = UIImage(data: d) { coverImage = img }
+        cover = Cover(rawValue: UserDefaults.standard.string(forKey: "zacamCover") ?? "") ?? .black
+        if cover == .picture && coverImage == nil { cover = .black }
+        gameKind = GameKind(rawValue: UserDefaults.standard.integer(forKey: "zacamGameKind")) ?? .bubbles
         rec.onSaved = { [weak self] ok in self?.afterSaved(ok) }
     }
 
@@ -67,64 +76,62 @@ final class CamModel: ObservableObject {
                     if !ok, Recorder.permission == .denied || Recorder.permission == .restricted { self.denied = true }
                 }
             }
-        case "setup":
-            rec.prepare { _ in }
-        case "denied":
-            denied = true
-        case "cover":
-            useImageCover = false; useGame = false; useWeb = false; screen = .cover; recording = true
+        case "setup":   rec.prepare { _ in }
+        case "denied":  denied = true
+        case "cover":   showShot(.black)
+        case "battery": showShot(.battery)
+        case "clock":   showShot(.clock)
         case "image":
             if coverImage == nil { coverImage = CamModel.demoCover() }
-            useImageCover = true; useGame = false; useWeb = false; screen = .cover; recording = true
-        case "game":
-            useGame = true; screen = .cover; recording = true
-        case "web":
-            useWeb = true; screen = .cover; recording = true
-        case "controls":
-            screen = .controls; recording = true; elapsed = 73
-        case "saved":
-            screen = .saved
-        default:
-            break
+            showShot(.picture)
+        case "game":    gameKind = .bubbles; showShot(.game)
+        case "g2048":   gameKind = .numbers; Numbers2048.shared.restart(); showShot(.game)
+        case "web":     showShot(.web)
+        case "pin":     pin = "1234"; showShot(.black); askingPin = true
+        case "controls": screen = .controls; recording = true; elapsed = 73
+        case "saved":   screen = .saved
+        default: break
         }
     }
+
+    private func showShot(_ c: Cover) { cover = c; screen = .cover; recording = true }
 
     // MARK: setup actions
 
     func flip() { rec.switchCamera(); front = rec.front }
     func setQuality(_ q: Int) { rec.setQuality(q); quality = q }
 
-    func setGame(_ on: Bool) {
-        useGame = on
-        if on { useWeb = false; useImageCover = false; UserDefaults.standard.set(false, forKey: "zacamWeb") }
-        UserDefaults.standard.set(on, forKey: "zacamGame")
+    func setCover(_ c: Cover) {
+        cover = c
+        UserDefaults.standard.set(c.rawValue, forKey: "zacamCover")
     }
 
-    func setWeb(_ on: Bool) {
-        useWeb = on
-        if on { useGame = false; useImageCover = false; UserDefaults.standard.set(false, forKey: "zacamGame") }
-        UserDefaults.standard.set(on, forKey: "zacamWeb")
+    func setGameKind(_ k: GameKind) {
+        gameKind = k
+        UserDefaults.standard.set(k.rawValue, forKey: "zacamGameKind")
     }
 
     func pickedCover(_ img: UIImage?) {
-        useGame = false; useWeb = false
-        UserDefaults.standard.set(false, forKey: "zacamGame")
-        UserDefaults.standard.set(false, forKey: "zacamWeb")
-        coverImage = img
         if let img = img {
-            useImageCover = true
+            coverImage = img
             if let d = img.jpegData(compressionQuality: 0.85) { try? d.write(to: coverURL) }
+            setCover(.picture)
         } else {
-            useImageCover = false
+            coverImage = nil
             try? FileManager.default.removeItem(at: coverURL)
+            if cover == .picture { setCover(.black) }
         }
+    }
+
+    func setPin(_ p: String) {
+        pin = p
+        UserDefaults.standard.set(p, forKey: "zacamPin")
     }
 
     // MARK: recording
 
     func startRecording() {
         denied = false; failed = false
-        // What to do once we know whether recording really began.
         rec.onStarted = { [weak self] began in
             guard let self = self else { return }
             if began {
@@ -152,14 +159,33 @@ final class CamModel: ObservableObject {
         }
     }
 
-    /// A normal touch never shows the camera picture. It only plays the game when the game is the cover.
-    func touched(_ p: CGPoint) {
-        guard recording, screen == .cover, useGame else { return }  // web has its own gesture; black/picture ignore touches
-        BubbleGame.shared.touch(p)
+    // MARK: game input (from the gesture layer — never reveals the camera)
+
+    func gameTap(_ p: CGPoint) {
+        guard recording, screen == .cover, cover == .game else { return }
+        if gameKind == .numbers { if Numbers2048.shared.over { Numbers2048.shared.restart() } }
+        else { BubbleGame.shared.touch(p) }
     }
 
-    /// The 3-finger triple tap: stop, save, close.
-    func stopSaveClose() {
+    func gameSwipe(_ d: SwipeDir) {
+        guard recording, screen == .cover, cover == .game, gameKind == .numbers else { return }
+        Numbers2048.shared.swipe(d)
+    }
+
+    // MARK: stop (guarded by the code)
+
+    /// The 3-finger triple tap. With a code set, ask for it first — so no one but the owner can stop the recording.
+    func requestStop() {
+        guard recording || rec.demo else { return }
+        if pin.isEmpty || rec.demo { stopSaveClose(); return }
+        askingPin = true
+        applyScreen()        // lift the black screen so the code pad is visible
+    }
+
+    func confirmStop() { askingPin = false; stopSaveClose() }
+    func cancelStop() { askingPin = false; applyScreen() }
+
+    private func stopSaveClose() {
         guard recording || rec.demo else { return }
         timer?.invalidate()
         recording = false
@@ -176,10 +202,8 @@ final class CamModel: ObservableObject {
         if rec.userStopped && ok {
             screen = .saved
             if shot != nil { return }
-            // Give the person a moment to see "تم الحفظ", then close the app as asked.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { exit(0) }
         } else {
-            // Nothing saved, or an interruption: go back to setup, never close silently.
             screen = .setup
             if !ok { failed = true }
         }
@@ -188,7 +212,8 @@ final class CamModel: ObservableObject {
     // MARK: screen cover
 
     private func applyScreen() {
-        let black = recording && screen == .cover && !useImageCover && !useGame && !useWeb && shot == nil
+        // Only the pure black cover dims the screen to 0; a disguise or game stays visible. The code pad lifts the black.
+        let black = recording && screen == .cover && cover == .black && !askingPin && shot == nil
         if black {
             if savedBrightness == nil { savedBrightness = UIScreen.main.brightness }
             UIScreen.main.brightness = 0
@@ -205,13 +230,9 @@ final class CamModel: ObservableObject {
 
     func phase(_ p: ScenePhase) {
         switch p {
-        case .background:
-            // iOS stops the camera on its own when backgrounded; the recorder's delegate still saves what was captured.
-            restoreBrightness()
-        case .inactive:
-            restoreBrightness()
-        case .active:
-            applyScreen()
+        case .background: restoreBrightness()
+        case .inactive:   restoreBrightness()
+        case .active:     applyScreen()
         @unknown default: break
         }
     }
@@ -239,7 +260,6 @@ struct CamRoot: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            // One preview kept mounted the whole time the camera is alive — removing it mid-recording was cutting the video.
             if m.screen != .saved {
                 CameraPreview(session: m.rec.session).ignoresSafeArea()
             }
@@ -250,14 +270,21 @@ struct CamRoot: View {
             case .saved: SavedView()
             }
         }
-        .statusBarHidden(m.recording && m.screen == .cover && !m.useWeb)
-        .persistentSystemOverlays(m.recording && m.screen == .cover && !m.useWeb ? .hidden : .automatic)
+        .statusBarHidden(m.recording && m.screen == .cover && m.cover != .web)
+        .persistentSystemOverlays(m.recording && m.screen == .cover && m.cover != .web ? .hidden : .automatic)
         .overlay(
-            // The 3-finger triple tap works on every screen while recording. Ordinary touches only reach the game.
+            // Stop + game input. The browser carries its own stop gesture, and the code pad takes over when it is up.
             Group {
-                if m.recording && !m.useWeb {
-                    ThreeFingerTap(action: { m.stopSaveClose() }, touch: { m.touched($0) })
+                if m.recording && m.cover != .web && !m.askingPin {
+                    GestureLayer(onStop: { m.requestStop() }, onTap: { m.gameTap($0) }, onSwipe: { m.gameSwipe($0) })
                         .ignoresSafeArea()
+                }
+            }
+        )
+        .overlay(
+            Group {
+                if m.askingPin {
+                    PinPad(mode: .verify, correct: m.pin, onOK: { m.confirmStop() }, onCancel: { m.cancelStop() })
                 }
             }
         )
@@ -266,97 +293,273 @@ struct CamRoot: View {
     }
 }
 
-// MARK: - Setup
-
-struct SetupView: View {
-    @EnvironmentObject var m: CamModel
-    @State private var showPicker = false
-
-    var body: some View {
-        ZStack {
-            LinearGradient(colors: [.black.opacity(0.65), .clear, .black.opacity(0.85)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
-            VStack {
-                HStack {
-                    Image(systemName: "video.fill").foregroundColor(zaccent)
-                    Text("ZaCam").font(.system(size: 22, weight: .bold)).foregroundColor(.white)
-                    Spacer()
-                }.padding()
-
-                Spacer()
-
-                VStack(spacing: 16) {
-                    Picker("", selection: Binding(get: { m.front }, set: { _ in m.flip() })) {
-                        Text("الخلفية").tag(false); Text("الأمامية").tag(true)
-                    }.pickerStyle(.segmented)
-
-                    Picker("", selection: Binding(get: { m.quality }, set: { m.setQuality($0) })) {
-                        Text("4K").tag(2160); Text("1080p").tag(1080); Text("720p").tag(720)
-                    }.pickerStyle(.segmented)
-
-                    HStack(spacing: 10) {
-                        coverBtn(title: "شاشة سوداء", on: !m.useImageCover && !m.useGame) { m.pickedCover(nil) }
-                        coverBtn(title: m.useImageCover ? "تغيير الصورة" : "صورة", on: m.useImageCover && !m.useGame) { showPicker = true }
-                        coverBtn(title: "لعبة", on: m.useGame) { m.setGame(true) }
-                        coverBtn(title: "تصفّح", on: m.useWeb) { m.setWeb(true) }
-                    }
-
-                    if m.denied {
-                        Button("إذن الكاميرا مرفوض — افتح الإعدادات") {
-                            if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
-                        }.foregroundColor(.red).font(.system(size: 15))
-                    } else if m.failed {
-                        Text("ما قدر يبدأ التسجيل. جرّب جودة أقل (1080p)، وتأكد إنك سمحت بالكاميرا.")
-                            .foregroundColor(.red).font(.system(size: 15)).multilineTextAlignment(.center)
-                    }
-
-                    Button(action: { m.startRecording() }) {
-                        HStack { Image(systemName: "record.circle.fill"); Text("ابدأ التسجيل") }
-                            .font(.system(size: 20, weight: .bold)).foregroundColor(.white)
-                            .frame(maxWidth: .infinity).padding(.vertical, 18)
-                            .background(RoundedRectangle(cornerRadius: 20).fill(zaccent))
-                    }
-
-                    Text("بعد ما يبدأ: الشاشة تصير سوداء (أو صورتك أو لعبة أو متصفّح).\nاللمس العادي ما يطلّع الفيديو. اضغط ٣ أصابع ٣ مرات ليوقف، يحفظ، ويسكّر.")
-                        .font(.system(size: 13)).foregroundColor(Color(white: 0.75)).multilineTextAlignment(.center)
-                }.padding(20)
-                .background(.ultraThinMaterial.opacity(0.0))
-                .padding(.bottom, 10)
-            }
-        }
-        .sheet(isPresented: $showPicker) { CoverPicker { img in m.pickedCover(img) } }
-    }
-
-    func coverBtn(title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
-                .frame(maxWidth: .infinity).padding(.vertical, 12)
-                .background(RoundedRectangle(cornerRadius: 14).fill(on ? zaccent.opacity(0.9) : Color(white: 0.18)))
-        }
-    }
-}
-
-// MARK: - Cover (black or image) while recording
+// MARK: - Cover dispatch
 
 struct CoverView: View {
     @EnvironmentObject var m: CamModel
     var body: some View {
         ZStack {
-            if m.useWeb {
-                BrowseView()
-            } else if m.useGame {
-                GameView()
-            } else if m.useImageCover, let img = m.coverImage {
-                Image(uiImage: img).resizable().scaledToFill().ignoresSafeArea()
-            } else {
-                Color.black.ignoresSafeArea()
+            switch m.cover {
+            case .web:     BrowseView()
+            case .game:    GameView()
+            case .clock:   ClockDisguise()
+            case .battery: BatteryDisguise()
+            case .picture:
+                if let img = m.coverImage {
+                    Image(uiImage: img).resizable().scaledToFill().ignoresSafeArea()
+                } else { Color.black.ignoresSafeArea() }
+            case .black:   Color.black.ignoresSafeArea()
             }
         }
         .contentShape(Rectangle())
     }
 }
-// Covers the preview completely, so the camera keeps recording underneath while the screen looks off.
 
-// MARK: - Controls (after a tap, or while saving)
+// MARK: - Disguises
+
+/// Looks like a phone that ran out of battery / sitting idle on charge.
+struct BatteryDisguise: View {
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 22) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10).stroke(Color(white: 0.5), lineWidth: 5)
+                        .frame(width: 120, height: 56)
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color(red: 0.9, green: 0.2, blue: 0.2))
+                        .frame(width: 16, height: 30).offset(x: -46)
+                    Capsule().fill(Color(white: 0.5)).frame(width: 6, height: 20).offset(x: 66)
+                }
+                Image(systemName: "bolt.fill").font(.system(size: 30)).foregroundColor(Color(white: 0.55))
+                Text("١٪").font(.system(size: 20, weight: .semibold)).foregroundColor(Color(white: 0.5))
+            }
+        }
+        .environment(\.layoutDirection, .leftToRight)
+    }
+}
+
+/// Looks like a nightstand / StandBy clock.
+struct ClockDisguise: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 10)) { ctx in
+            ZStack {
+                Color.black.ignoresSafeArea()
+                VStack(spacing: 8) {
+                    Text(timeStr(ctx.date)).font(.system(size: 92, weight: .thin).monospacedDigit())
+                        .foregroundColor(Color(white: 0.9))
+                    Text(dateStr(ctx.date)).font(.system(size: 22, weight: .regular))
+                        .foregroundColor(Color(white: 0.55))
+                }
+            }
+        }
+        .environment(\.layoutDirection, .leftToRight)
+    }
+    func timeStr(_ d: Date) -> String { let f = DateFormatter(); f.dateFormat = "HH:mm"; return f.string(from: d) }
+    func dateStr(_ d: Date) -> String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "ar"); f.dateFormat = "EEEE، d MMMM"; return f.string(from: d)
+    }
+}
+
+// MARK: - Code pad
+
+struct PinPad: View {
+    enum Mode { case verify, setNew }
+    let mode: Mode
+    var correct: String = ""
+    var onOK: () -> Void = {}
+    var onCancel: () -> Void = {}
+    var onSet: (String) -> Void = { _ in }
+
+    @State private var entry = ""
+    @State private var wrong = false
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.96).ignoresSafeArea()
+            VStack(spacing: 26) {
+                Text(mode == .verify ? "أدخل الرمز للإيقاف" : "اختر رمزًا من ٤ أرقام")
+                    .font(.system(size: 20, weight: .bold)).foregroundColor(.white)
+
+                HStack(spacing: 18) {
+                    ForEach(0..<4, id: \.self) { i in
+                        Circle().fill(i < entry.count ? zaccent : Color(white: 0.25))
+                            .frame(width: 18, height: 18)
+                    }
+                }
+                .modifier(Shake(animatableData: wrong ? 1 : 0))
+
+                VStack(spacing: 16) {
+                    ForEach(0..<3, id: \.self) { row in
+                        HStack(spacing: 22) {
+                            ForEach(1..<4, id: \.self) { col in key("\(row * 3 + col)") }
+                        }
+                    }
+                    HStack(spacing: 22) {
+                        Button(action: onCancel) { Text("إلغاء").font(.system(size: 17)).foregroundColor(Color(white: 0.7)).frame(width: 78, height: 78) }
+                        key("0")
+                        Button(action: { if !entry.isEmpty { entry.removeLast() } }) {
+                            Image(systemName: "delete.left").font(.system(size: 24)).foregroundColor(.white).frame(width: 78, height: 78)
+                        }
+                    }
+                }
+            }
+            .environment(\.layoutDirection, .leftToRight)
+        }
+    }
+
+    func key(_ d: String) -> some View {
+        Button {
+            guard entry.count < 4 else { return }
+            entry += d
+            if entry.count == 4 { submit() }
+        } label: {
+            Text(d).font(.system(size: 32, weight: .semibold)).foregroundColor(.white)
+                .frame(width: 78, height: 78)
+                .background(Circle().fill(Color(white: 0.16)))
+        }
+    }
+
+    func submit() {
+        if mode == .setNew { onSet(entry); return }
+        if entry == correct { onOK() }
+        else {
+            withAnimation(.default) { wrong = true }
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { entry = ""; wrong = false }
+        }
+    }
+}
+
+struct Shake: GeometryEffect {
+    var animatableData: CGFloat
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: sin(animatableData * .pi * 4) * 10, y: 0))
+    }
+}
+
+// MARK: - Setup
+
+struct SetupView: View {
+    @EnvironmentObject var m: CamModel
+    @State private var showPicker = false
+    @State private var showSetPin = false
+
+    let tiles: [(Cover, String, String)] = [
+        (.black, "شاشة سوداء", "moon.fill"),
+        (.battery, "بطارية فاضية", "battery.25"),
+        (.clock, "ساعة", "clock.fill"),
+        (.picture, "صورة", "photo.fill"),
+        (.game, "لعبة", "gamecontroller.fill"),
+        (.web, "تصفّح", "safari.fill")
+    ]
+    let cols = [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())]
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                HStack {
+                    Image(systemName: "video.fill").foregroundColor(zaccent)
+                    Text("ZaCam").font(.system(size: 22, weight: .bold)).foregroundColor(.white)
+                    Spacer()
+                }
+
+                Picker("", selection: Binding(get: { m.front }, set: { _ in m.flip() })) {
+                    Text("الخلفية").tag(false); Text("الأمامية").tag(true)
+                }.pickerStyle(.segmented)
+
+                Picker("", selection: Binding(get: { m.quality }, set: { m.setQuality($0) })) {
+                    Text("4K").tag(2160); Text("1080p").tag(1080); Text("720p").tag(720)
+                }.pickerStyle(.segmented)
+
+                Text("ايش يظهر على الشاشة وهو يسجّل").font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Color(white: 0.75)).frame(maxWidth: .infinity, alignment: .trailing)
+
+                LazyVGrid(columns: cols, spacing: 12) {
+                    ForEach(tiles.indices, id: \.self) { i in
+                        tile(tiles[i].0, tiles[i].1, tiles[i].2)
+                    }
+                }
+
+                if m.cover == .game {
+                    Picker("", selection: Binding(get: { m.gameKind }, set: { m.setGameKind($0) })) {
+                        Text("فقاعات").tag(GameKind.bubbles); Text("أرقام ٢٠٤٨").tag(GameKind.numbers)
+                    }.pickerStyle(.segmented)
+                }
+
+                pinRow
+
+                if m.denied {
+                    Button("إذن الكاميرا مرفوض — افتح الإعدادات") {
+                        if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+                    }.foregroundColor(.red).font(.system(size: 15))
+                } else if m.failed {
+                    Text("ما قدر يبدأ التسجيل. جرّب جودة أقل (1080p)، وتأكد إنك سمحت بالكاميرا.")
+                        .foregroundColor(.red).font(.system(size: 15)).multilineTextAlignment(.center)
+                }
+
+                Button(action: { m.startRecording() }) {
+                    HStack { Image(systemName: "record.circle.fill"); Text("ابدأ التسجيل") }
+                        .font(.system(size: 20, weight: .bold)).foregroundColor(.white)
+                        .frame(maxWidth: .infinity).padding(.vertical, 18)
+                        .background(RoundedRectangle(cornerRadius: 20).fill(zaccent))
+                }
+
+                Text("اللمس العادي ما يطلّع الفيديو أبداً. اضغط ٣ أصابع ٣ مرات ليوقف، يحفظ، ويسكّر.")
+                    .font(.system(size: 13)).foregroundColor(Color(white: 0.7)).multilineTextAlignment(.center)
+            }
+            .padding(20)
+        }
+        .background(Color.black.opacity(0.55).ignoresSafeArea())
+        .sheet(isPresented: $showPicker) { CoverPicker { img in m.pickedCover(img) } }
+        .sheet(isPresented: $showSetPin) {
+            PinPad(mode: .setNew, onCancel: { showSetPin = false }, onSet: { m.setPin($0); showSetPin = false })
+                .preferredColorScheme(.dark)
+        }
+    }
+
+    func tile(_ c: Cover, _ title: String, _ icon: String) -> some View {
+        let on = m.cover == c
+        return Button {
+            if c == .picture { showPicker = true } else { m.setCover(c) }
+        } label: {
+            VStack(spacing: 8) {
+                Image(systemName: icon).font(.system(size: 24))
+                Text(title).font(.system(size: 13, weight: .semibold)).multilineTextAlignment(.center)
+            }
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity).frame(height: 84)
+            .background(RoundedRectangle(cornerRadius: 16).fill(on ? zaccent.opacity(0.9) : Color(white: 0.15)))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(on ? Color.white.opacity(0.5) : .clear, lineWidth: 1.5))
+        }
+    }
+
+    var pinRow: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 12) {
+                Image(systemName: m.pin.isEmpty ? "lock.open.fill" : "lock.fill").foregroundColor(m.pin.isEmpty ? Color(white: 0.6) : zaccent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("قفل بكود").font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+                    Text(m.pin.isEmpty ? "بدون قفل" : "مفعّل — لازم الرمز للإيقاف").font(.system(size: 12)).foregroundColor(Color(white: 0.6))
+                }
+                Spacer()
+                Button(m.pin.isEmpty ? "تفعيل" : "تغيير") { showSetPin = true }
+                    .font(.system(size: 14, weight: .semibold)).foregroundColor(zaccent)
+                if !m.pin.isEmpty {
+                    Button("إزالة") { m.setPin("") }.font(.system(size: 14)).foregroundColor(Color(white: 0.6))
+                }
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color(white: 0.12)))
+            if !m.pin.isEmpty {
+                Text("اللي يمسك جوالك ما يقدر يوقف التسجيل إلا بالرمز.")
+                    .font(.system(size: 12)).foregroundColor(Color(white: 0.55)).frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+    }
+}
+
+// MARK: - Controls / Saved
 
 struct ControlsView: View {
     @EnvironmentObject var m: CamModel
@@ -411,30 +614,53 @@ struct CameraPreview: UIViewRepresentable {
     }
 }
 
-/// A full-screen layer: three fingers tapped three times fires `action`; every finger that lands is also reported to `touch`
-/// (window coordinates) so the game can be played underneath without any touch revealing the camera.
-struct ThreeFingerTap: UIViewRepresentable {
-    let action: () -> Void
-    var touch: (CGPoint) -> Void = { _ in }
-    func makeCoordinator() -> C { C(action) }
+/// Full-screen gesture layer. Three fingers tapped three times fires `onStop`; a single finger taps (`onTap`) or
+/// swipes (`onSwipe`) for the games. No touch ever reaches the camera — it is covered completely.
+struct GestureLayer: UIViewRepresentable {
+    var onStop: () -> Void = {}
+    var onTap: (CGPoint) -> Void = { _ in }
+    var onSwipe: (SwipeDir) -> Void = { _ in }
+
+    func makeCoordinator() -> C { C(onStop) }
     func makeUIView(context: Context) -> TouchView {
         let v = TouchView()
         v.backgroundColor = .clear
         v.isMultipleTouchEnabled = true
-        v.onTouch = touch
+        v.onTap = onTap
+        v.onSwipe = onSwipe
         let g = UITapGestureRecognizer(target: context.coordinator, action: #selector(C.fire))
         g.numberOfTapsRequired = 3
         g.numberOfTouchesRequired = 3
         v.addGestureRecognizer(g)
         return v
     }
-    func updateUIView(_ v: TouchView, context: Context) { v.onTouch = touch }
+    func updateUIView(_ v: TouchView, context: Context) { v.onTap = onTap; v.onSwipe = onSwipe }
+
     final class C: NSObject { let a: () -> Void; init(_ a: @escaping () -> Void) { self.a = a }; @objc func fire() { a() } }
+
     final class TouchView: UIView {
-        var onTouch: (CGPoint) -> Void = { _ in }
+        var onTap: (CGPoint) -> Void = { _ in }
+        var onSwipe: (SwipeDir) -> Void = { _ in }
+        private var start: CGPoint?
+        private var single = false
+
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-            for t in touches { onTouch(t.location(in: nil)) }
+            if (event?.allTouches?.count ?? 1) > 1 { single = false; start = nil; return }
+            if let t = touches.first { start = t.location(in: nil); single = true }
         }
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            defer { single = false; start = nil }
+            guard single, let s = start, let t = touches.first else { return }
+            let e = t.location(in: nil)
+            let dx = e.x - s.x, dy = e.y - s.y
+            if max(abs(dx), abs(dy)) > 28 {
+                let dir: SwipeDir = abs(dx) > abs(dy) ? (dx > 0 ? .right : .left) : (dy > 0 ? .down : .up)
+                onSwipe(dir)
+            } else {
+                onTap(s)
+            }
+        }
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { single = false; start = nil }
     }
 }
 

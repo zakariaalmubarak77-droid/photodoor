@@ -130,7 +130,7 @@ struct BrowseView: View {
         .background(Color.black.ignoresSafeArea())
         .onAppear {
             c.demo = m.rec.demo || m.shot != nil
-            c.onStop = { m.stopSaveClose() }
+            c.onStop = { m.requestStop() }
             c.start()
         }
     }

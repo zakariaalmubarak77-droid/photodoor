@@ -118,7 +118,7 @@ jobs:
             xcrun simctl bootstatus "$UDID" -b
           fi
           xcrun simctl install "$UDID" "$APP"
-          for s in setup cover image game web controls saved denied; do
+          for s in setup battery clock image game g2048 web pin controls saved denied; do
             xcrun simctl terminate "$UDID" com.zakaria.zacam || true
             xcrun simctl launch "$UDID" com.zakaria.zacam -shot $s
             sleep 5
