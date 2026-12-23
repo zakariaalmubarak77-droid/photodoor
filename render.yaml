@@ -2,8 +2,10 @@
 # The owner: Render dashboard -> New -> Blueprint -> pick this repo -> Apply.
 # Render reads this file, builds the relay, and gives a public https URL.
 services:
+  # The name sets the address (…onrender.com). It is baked into the app as the default
+  # (RemoteShare.bakedURL), so a fresh install connects with nothing typed. Keep them in step.
   - type: web
-    name: photodoor-relay
+    name: photodoor-relay-6a8c21
     runtime: python
     plan: free
     rootDir: Remote/relay

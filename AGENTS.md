@@ -35,9 +35,13 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 - `Sources/RemoteShare.swift` — "صوري خارج البيت": reach the phone's photos over the internet, not just home Wi-Fi.
   The phone keeps ONE outgoing WebSocket (`RelayAgent`) to a relay the owner hosts for free; the relay forwards each
   laptop request over it, and `PhotoServer.handleRelay` runs the normal handler and streams the reply back. Stateless:
-  a device token is an HMAC the relay re-derives, so it survives restarts. Pairing: Settings → «صوري خارج البيت» →
-  server URL + access code (default 665858) + device name → `POST /api/pair`. Requests over the relay carry
-  `X-PD-Relay: 1` (relay-set, so already authorised) and hide the Wi-Fi device scanner. No Bonjour anywhere, still.
+  a device token is an HMAC the relay re-derives, so it survives restarts. The owner wants to ONLY install the app on
+  each phone — so the server URL + code are BAKED IN (`RemoteShare.bakedURL` / `bakedCode`, kept in step with
+  `render.yaml`'s service name) and also stored in the iCloud Keychain, so a URL typed on one phone follows the rest.
+  Remote sharing is ON by default; each phone auto-pairs itself on launch (`POST /api/pair`, retried until the relay is
+  up) with no taps. Settings → «صوري خارج البيت» is just status + an optional «استخدام خادم آخر» override.
+  Requests over the relay carry `X-PD-Relay: 1` (relay-set, so already authorised) and hide the Wi-Fi device scanner.
+  No Bonjour anywhere, still.
 - `Remote/relay/` — the relay server (Python/aiohttp), its `requirements.txt`, and `test_relay.py` (a no-Mac
   end-to-end tunnel test with a mock phone agent). `render.yaml` at the repo root deploys it free on Render;
   `Remote/تشغيل-الخادم.md` is the owner's one-time setup guide. The relay keeps no photos and no database.

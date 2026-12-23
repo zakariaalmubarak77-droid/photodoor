@@ -567,11 +567,12 @@ struct SettingsScreen: View {
     @State private var keySaved = !KeyStore.load().isEmpty || Shot.active
     @State private var note = ""
     @ObservedObject private var relay = RelayAgent.shared
-    @AppStorage(RemoteShare.onKey) private var remoteOn = false
-    @State private var relayInput = RemoteShare.relayURL
-    @State private var accessCode = "665858"
+    @AppStorage(RemoteShare.onKey) private var remoteOn = true
+    @State private var relayInput = RemoteShare.syncedURL
+    @State private var accessCode = RemoteShare.bakedCode
     @State private var remoteNote = ""
     @State private var linking = false
+    @State private var showServerEdit = false
     private let looks = ["تلقائي", "فاتح", "داكن"]
 
     var body: some View {
@@ -769,10 +770,17 @@ struct SettingsScreen: View {
     }
 
     private var remoteCard: some View {
-        let linked = !RemoteShare.token.isEmpty
-        return VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             title("صوري خارج البيت", "globe")
-            if linked {
+            Toggle(isOn: $remoteOn) {
+                Text("تشغيل").font(.system(size: 15)).foregroundColor(Theme.text)
+            }
+            .tint(Theme.accent)
+            .onChange(of: remoteOn) { on in
+                RemoteShare.isOn = on
+                if on { RelayAgent.shared.start() } else { RelayAgent.shared.stop() }
+            }
+            if remoteOn {
                 HStack {
                     Text("الحالة")
                         .font(.system(size: 15)).foregroundColor(Theme.text)
@@ -781,50 +789,39 @@ struct SettingsScreen: View {
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(relay.status == .online ? Theme.accent : Theme.sub)
                 }
-                Toggle(isOn: $remoteOn) {
-                    Text("تشغيل").font(.system(size: 15)).foregroundColor(Theme.text)
-                }
-                .tint(Theme.accent)
-                .onChange(of: remoteOn) { on in
-                    RemoteShare.isOn = on
-                    if on { RelayAgent.shared.start() } else { RelayAgent.shared.stop() }
-                }
                 Text("اسم هذا الجهاز (يظهر على اللابتوب):")
                     .font(.footnote).foregroundColor(Theme.sub)
                 remoteField("مثال: آيفون البيت", $deviceName)
-                Text("مربوط بـ " + RemoteShare.relayURL)
+                Text("الخادم: " + RemoteShare.effectiveURL)
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundColor(Theme.sub)
                     .lineLimit(1).truncationMode(.middle)
                     .environment(\.layoutDirection, .leftToRight)
-                SmallButton(title: "تغيير الخادم أو الرمز", icon: "arrow.triangle.2.circlepath") {
-                    RelayAgent.shared.stop()
-                    RemoteShare.token = ""
-                    relayInput = RemoteShare.relayURL
-                    remoteNote = "اكتب رابط الخادم والرمز من جديد."
+                if showServerEdit {
+                    remoteField("رابط الخادم، مثال: https://…onrender.com", $relayInput, ltr: true)
+                    remoteField("الرمز", $accessCode, ltr: true)
+                    Button {
+                        linkPhone()
+                    } label: {
+                        Text(linking ? "جارٍ الحفظ…" : "حفظ الخادم")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.accent))
+                    }
+                    .disabled(linking)
+                } else {
+                    SmallButton(title: "استخدام خادم آخر", icon: "arrow.triangle.2.circlepath") {
+                        relayInput = RemoteShare.syncedURL
+                        showServerEdit = true
+                    }
                 }
-            } else {
-                Text("شغّل الخادم مرّة واحدة، بعدها اكتب رابطه هنا على كل آيفون.")
-                    .font(.footnote).foregroundColor(Theme.sub)
-                remoteField("رابط الخادم، مثال: https://…onrender.com", $relayInput, ltr: true)
-                remoteField("رمز الدخول", $accessCode, ltr: true)
-                remoteField("اسم هذا الجهاز، مثال: آيفون البيت", $deviceName)
-                Button {
-                    linkPhone()
-                } label: {
-                    Text(linking ? "جارٍ الربط…" : "ربط الهاتف والسماح بعرض صوره")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 13)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.accent))
-                }
-                .disabled(linking)
             }
             if !remoteNote.isEmpty {
                 Text(remoteNote).font(.footnote.weight(.semibold)).foregroundColor(Theme.accent)
             }
-            Text("يعمل من أي مكان عبر الإنترنت، مش بس شبكة البيت. لازم يكون التطبيق مفتوحاً أو شغّالاً بالخلفية على الآيفون.")
+            Text("يشتغل لحاله بعد تثبيت التطبيق — ما تحتاج تكتب شي. يشترط تكون شغّلت الخادم مرّة وحدة، والتطبيق مفتوح أو شغّال بالخلفية على الآيفون.")
                 .font(.footnote).foregroundColor(Theme.sub)
         }
         .card()
@@ -834,12 +831,12 @@ struct SettingsScreen: View {
         let u = relayInput.trimmingCharacters(in: .whitespacesAndNewlines)
         if u.isEmpty { remoteNote = "اكتب رابط الخادم أولاً."; return }
         linking = true
-        remoteNote = "جارٍ الربط…"
-        RelayAgent.shared.pair(relay: u, code: accessCode, name: deviceName) { ok, msg in
+        remoteNote = "جارٍ الحفظ…"
+        RelayAgent.shared.setServerAndConnect(url: u, code: accessCode) { ok, msg in
             linking = false
             remoteNote = msg
             if ok {
-                relayInput = RemoteShare.relayURL
+                showServerEdit = false
                 remoteOn = true
                 Haptic.done()
             }

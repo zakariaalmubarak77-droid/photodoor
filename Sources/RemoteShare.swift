@@ -1,10 +1,16 @@
 import Foundation
+import Security
 import SwiftUI
 
 // "صوري خارج البيت": reach this phone's photos from anywhere, through a tiny relay the owner
 // hosts for free (see Remote/relay). The phone keeps ONE outgoing WebSocket to the relay; the
 // relay forwards each laptop request over it, and this file hands the request to the very same
 // PhotoServer handler the home-Wi-Fi server uses, then streams the reply back.
+//
+// The owner wants to ONLY install the app on each phone — no settings to type. So:
+//   * The server address + access code are baked in as defaults, and also kept in the iCloud
+//     Keychain, so entering a new address on ONE phone follows all his phones automatically.
+//   * On launch each phone pairs itself (gets its own device token) and connects — zero taps.
 //
 // Frame format on the socket (both ways):  [1 byte kind][4 bytes request-id, big-endian][payload]
 //   relay -> phone:  'Q' request  = [4 bytes head length][head bytes][body bytes]
@@ -13,22 +19,56 @@ import SwiftUI
 //                    'E' end      = (no payload)
 
 enum RemoteShare {
-    static let urlKey = "relayURL"
+    // Baked-in defaults, so a fresh install works with nothing typed — as long as the owner's
+    // relay is deployed at this address. If Render gives a different address, he types it once on
+    // any one phone and the iCloud Keychain carries it to the rest.
+    static let bakedURL = "https://photodoor-relay-6a8c21.onrender.com"
+    static let bakedCode = "665858"
+
+    // Local, per-device (not synced): this phone's identity, its token, and which server it paired with.
     static let tokenKey = "relayToken"
     static let idKey = "relayDeviceId"
+    static let pairedURLKey = "relayPairedURL"
     static let onKey = "relayOn"
 
-    static var relayURL: String {
-        get { UserDefaults.standard.string(forKey: urlKey) ?? "" }
-        set { UserDefaults.standard.set(newValue, forKey: urlKey) }
-    }
+    // iCloud-synced (Keychain), so the server address + code follow all the owner's phones.
+    private static let kcService = "com.zakaria.photodoor.relay"
+
     static var token: String {
         get { UserDefaults.standard.string(forKey: tokenKey) ?? "" }
         set { UserDefaults.standard.set(newValue, forKey: tokenKey) }
     }
+    static var pairedURL: String {
+        get { UserDefaults.standard.string(forKey: pairedURLKey) ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: pairedURLKey) }
+    }
+
+    /// On by default (there is always a baked server); the owner can switch it off in Settings.
     static var isOn: Bool {
-        get { UserDefaults.standard.bool(forKey: onKey) }
+        get {
+            let d = UserDefaults.standard
+            return d.object(forKey: onKey) == nil ? true : d.bool(forKey: onKey)
+        }
         set { UserDefaults.standard.set(newValue, forKey: onKey) }
+    }
+
+    /// The server address actually used: the synced one if set, else the baked default.
+    static var effectiveURL: String {
+        let s = kcRead("relayurl")
+        return s.isEmpty ? bakedURL : s
+    }
+    static var effectiveCode: String {
+        let s = kcRead("relaycode")
+        return s.isEmpty ? bakedCode : s
+    }
+
+    /// For the Settings field (what the owner last set, empty if still on the baked default).
+    static var syncedURL: String { kcRead("relayurl") }
+
+    /// Save a new server address + code; they sync to the owner's other phones via iCloud Keychain.
+    static func setServer(url: String, code: String) {
+        kcSave("relayurl", normalize(url))
+        kcSave("relaycode", code.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// A stable id for this phone, made once and kept, so re-pairing keeps the same device.
@@ -48,13 +88,62 @@ enum RemoteShare {
         while s.hasSuffix("/") { s.removeLast() }
         return s
     }
+
+    // MARK: iCloud-synced Keychain (same pattern as the Picsart key)
+
+    private static func kcRead(_ account: String, synced: Bool = true) -> String {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: kcService,
+            kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: synced ? kCFBooleanTrue! : kCFBooleanFalse!,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var out: AnyObject?
+        if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+           let d = out as? Data, let s = String(data: d, encoding: .utf8) {
+            return s
+        }
+        // Fall back to a phone-only copy if the synced one is not here.
+        if synced {
+            let local = kcRead(account, synced: false)
+            return local
+        }
+        return ""
+    }
+
+    private static func kcSave(_ account: String, _ value: String) {
+        for flag in [kCFBooleanTrue!, kCFBooleanFalse!] {
+            let del: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: kcService,
+                kSecAttrAccount as String: account,
+                kSecAttrSynchronizable as String: flag,
+            ]
+            SecItemDelete(del as CFDictionary)
+        }
+        if value.isEmpty { return }
+        var add: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: kcService,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: Data(value.utf8),
+            kSecAttrSynchronizable as String: kCFBooleanTrue!,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+        ]
+        if SecItemAdd(add as CFDictionary, nil) != errSecSuccess {
+            add[kSecAttrSynchronizable as String] = kCFBooleanFalse!
+            SecItemAdd(add as CFDictionary, nil)
+        }
+    }
 }
 
 enum RelayStatus: Equatable {
     case off, connecting, online, failed(String)
 }
 
-/// The persistent WebSocket client. One shared instance; it reconnects on its own while enabled.
+/// The persistent WebSocket client. One shared instance; it pairs and reconnects on its own.
 final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     static let shared = RelayAgent()
 
@@ -65,9 +154,9 @@ final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate 
     private var wanted = false
     private var generation = 0
     private var backoff: TimeInterval = 1
-    private var live = Set<UInt32>()                 // request ids still streaming
+    private var live = Set<UInt32>()
     private let liveLock = NSLock()
-    private let ctl = DispatchQueue(label: "photodoor.relay.ctl")      // guards task/generation/wanted
+    private let ctl = DispatchQueue(label: "photodoor.relay.ctl")
     private let work = DispatchQueue(label: "photodoor.relay.work", attributes: .concurrent)
 
     private override init() {
@@ -81,7 +170,7 @@ final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate 
     var statusText: String {
         switch status {
         case .off: return "متوقف"
-        case .connecting: return "يحاول الاتصال…"
+        case .connecting: return "يحاول الاتصال بالخادم…"
         case .online: return "متصل ✓"
         case .failed(let m): return m
         }
@@ -91,17 +180,15 @@ final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate 
         DispatchQueue.main.async { if self.status != s { self.status = s } }
     }
 
-    // MARK: lifecycle (all state changes run on `ctl`)
+    // MARK: lifecycle (state changes run on `ctl`)
 
     func start() {
-        guard RemoteShare.isOn, !RemoteShare.relayURL.isEmpty, !RemoteShare.token.isEmpty else {
-            stop(); return
-        }
+        guard RemoteShare.isOn, !RemoteShare.effectiveURL.isEmpty else { stop(); return }
         ctl.async {
-            if self.wanted { return }               // already connected or reconnecting
+            if self.wanted { return }
             self.wanted = true
             self.backoff = 1
-            self.connectLocked()
+            self.beginLocked()
         }
     }
 
@@ -116,7 +203,7 @@ final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate 
         }
     }
 
-    /// Reconnect from scratch after config changes (new server/token).
+    /// Re-pair/reconnect from scratch after the owner changes the server.
     func restart() {
         ctl.async {
             self.wanted = false
@@ -127,11 +214,69 @@ final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate 
         start()
     }
 
-    private func connectLocked() {
+    /// Decide whether we can connect straight away or must pair first.
+    private func beginLocked() {
+        guard wanted else { return }
+        let url = RemoteShare.effectiveURL
+        if !RemoteShare.token.isEmpty && RemoteShare.pairedURL == url {
+            connectLocked(url)
+        } else {
+            autoPairLocked(url, RemoteShare.effectiveCode)
+        }
+    }
+
+    /// Retry the whole begin step after a backoff (used for both pairing and socket failures).
+    private func retryLocked() {
+        guard wanted else { return }
+        self.generation += 1
+        self.task?.cancel(with: .goingAway, reason: nil)
+        self.task = nil
+        let myGen = generation
+        let delay = backoff
+        backoff = min(backoff * 2, 30)
+        setStatus(.connecting)
+        ctl.asyncAfter(deadline: .now() + delay) {
+            guard self.wanted, myGen == self.generation else { return }
+            self.beginLocked()
+        }
+    }
+
+    // MARK: automatic pairing (no taps)
+
+    private func autoPairLocked(_ base: String, _ code: String) {
+        setStatus(.connecting)
+        guard let url = URL(string: base + "/api/pair") else { retryLocked(); return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 25
+        let payload: [String: String] = ["code": code, "id": RemoteShare.deviceId, "name": LaptopShare.deviceName]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        let gen = generation
+        session.dataTask(with: req) { data, resp, _ in
+            self.ctl.async {
+                guard self.wanted, gen == self.generation else { return }
+                if let http = resp as? HTTPURLResponse, http.statusCode == 200, let data = data,
+                   let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let token = j["token"] as? String, !token.isEmpty {
+                    RemoteShare.token = token
+                    RemoteShare.pairedURL = base
+                    self.backoff = 1
+                    self.connectLocked(base)
+                } else {
+                    // Server not up yet, or code wrong — keep trying quietly.
+                    self.retryLocked()
+                }
+            }
+        }.resume()
+    }
+
+    // MARK: socket
+
+    private func connectLocked(_ base: String) {
         guard wanted else { return }
         generation += 1
         let gen = generation
-        let base = RemoteShare.relayURL
         guard var comp = URLComponents(string: base) else { setStatus(.failed("رابط غير صحيح")); return }
         comp.scheme = (comp.scheme == "http") ? "ws" : "wss"
         var p = comp.path
@@ -154,17 +299,8 @@ final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate 
 
     private func scheduleReconnect(_ gen: Int) {
         ctl.async {
-            guard self.wanted, gen == self.generation else { return }   // ignore a stale socket
-            self.generation += 1                                        // invalidate this attempt
-            self.task = nil
-            let myGen = self.generation
-            let delay = self.backoff
-            self.backoff = min(self.backoff * 2, 30)
-            self.setStatus(.connecting)
-            self.ctl.asyncAfter(deadline: .now() + delay) {
-                guard self.wanted, myGen == self.generation else { return }
-                self.connectLocked()
-            }
+            guard self.wanted, gen == self.generation else { return }
+            self.retryLocked()
         }
     }
 
@@ -180,7 +316,7 @@ final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
                     didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         ctl.async {
-            if webSocketTask === self.task { self.scheduleReconnect(self.generation) }
+            if webSocketTask === self.task { self.retryLocked() }
         }
     }
 
@@ -254,10 +390,10 @@ final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate 
         return String(String(decoding: d, as: UTF8.self).dropFirst().dropLast())
     }
 
-    // MARK: pairing
+    // MARK: manual pairing (owner typed a new server in Settings)
 
-    /// Exchanges the access code for a lasting device token, then connects.
-    func pair(relay rawURL: String, code: String, name: String, completion: @escaping (Bool, String) -> Void) {
+    /// Saves the server (synced across his phones) and reconnects. Reports whether the server answered.
+    func setServerAndConnect(url rawURL: String, code: String, completion: @escaping (Bool, String) -> Void) {
         let base = RemoteShare.normalize(rawURL)
         guard let url = URL(string: base + "/api/pair") else {
             completion(false, "رابط غير صحيح"); return
@@ -266,7 +402,8 @@ final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate 
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 20
-        let payload: [String: String] = ["code": code, "id": RemoteShare.deviceId, "name": name]
+        let theCode = code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? RemoteShare.bakedCode : code
+        let payload: [String: String] = ["code": theCode, "id": RemoteShare.deviceId, "name": LaptopShare.deviceName]
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
 
         session.dataTask(with: req) { data, resp, err in
@@ -279,15 +416,13 @@ final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate 
                   let token = j["token"] as? String, !token.isEmpty else {
                 fail("تعذّر الربط. تأكّد من الرابط والرمز."); return
             }
-            RemoteShare.relayURL = base
+            RemoteShare.setServer(url: base, code: theCode)   // syncs to his other phones
             RemoteShare.token = token
+            RemoteShare.pairedURL = base
             RemoteShare.isOn = true
-            if !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                UserDefaults.standard.set(name, forKey: LaptopShare.nameKey)
-            }
             DispatchQueue.main.async {
                 self.restart()
-                completion(true, "تم الربط ✓")
+                completion(true, "تم الربط ✓ — باقي هواتفك رح تتصل لحالها.")
             }
         }.resume()
     }
