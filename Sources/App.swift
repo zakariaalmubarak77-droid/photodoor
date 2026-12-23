@@ -109,13 +109,12 @@ enum LaptopShare {
             }
             return
         }
-        if isOn {
-            PhotoServer.shared.start()
-            KeepAlive.shared.start()
-        } else {
-            PhotoServer.shared.stop()
-            KeepAlive.shared.stop()
-        }
+        // Home Wi-Fi sharing (the local listener).
+        if isOn { PhotoServer.shared.start() } else { PhotoServer.shared.stop() }
+        // Internet sharing (the relay), independent of the Wi-Fi toggle.
+        if RemoteShare.isOn { RelayAgent.shared.start() } else { RelayAgent.shared.stop() }
+        // Keep the app awake in the background while either way of sharing is on.
+        if isOn || RemoteShare.isOn { KeepAlive.shared.start() } else { KeepAlive.shared.stop() }
     }
 }
 
@@ -344,7 +343,7 @@ struct RootView: View {
         case "generate", "chat": app.tab = 2
         case "picker-ai": later { app.pick(start: "ai:removebg") }
         case "editor-filters": later { app.edit(image: Shot.sampleImage(), start: "filter:CIPhotoEffectNoir") }
-        case "settings": app.tab = 3
+        case "settings", "remote": app.tab = 3
         case "new": later { app.showNew = true }
         case "search": later { app.showSearch = true }
         case "catalog": later { app.catalog = Catalog.frames }

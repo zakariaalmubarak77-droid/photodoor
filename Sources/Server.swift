@@ -3,6 +3,24 @@ import Network
 import Photos
 import UIKit
 
+/// A place to write an HTTP response to. The same request handling serves both the
+/// local Wi-Fi listener (a real TCP connection) and the internet relay (one request
+/// over the phone's WebSocket), so everything downstream talks to `Conn`, not NWConnection.
+protocol Conn: AnyObject {
+    func send(_ data: Data, done: @escaping (Bool) -> Void)
+    func cancel()
+}
+
+/// The local Wi-Fi path: a plain TCP connection.
+final class NWConn: Conn {
+    private let c: NWConnection
+    init(_ c: NWConnection) { self.c = c }
+    func send(_ data: Data, done: @escaping (Bool) -> Void) {
+        c.send(content: data, completion: .contentProcessed { done($0 == nil) })
+    }
+    func cancel() { c.cancel() }
+}
+
 final class PhotoServer {
     static let shared = PhotoServer()
     let port: UInt16 = 8080
@@ -92,7 +110,7 @@ final class PhotoServer {
                     return
                 }
                 let body = need > 0 ? buf.subdata(in: r.upperBound..<buf.index(r.upperBound, offsetBy: min(need, have))) : Data()
-                self.handle(c, head, body)
+                self.handle(NWConn(c), head, body)
             } else if isComplete || error != nil || buf.count > 65536 {
                 c.cancel()
             } else {
@@ -111,7 +129,13 @@ final class PhotoServer {
         return 0
     }
 
-    private func handle(_ c: NWConnection, _ head: String, _ body: Data) {
+    /// Entry point for a request arriving over the internet relay (see RemoteShare.swift).
+    /// The relay has already parsed and authorised the laptop; we reuse the exact same handler.
+    func handleRelay(_ head: String, _ body: Data, _ conn: Conn) {
+        handle(conn, head, body)
+    }
+
+    private func handle(_ c: Conn, _ head: String, _ body: Data) {
         let lines = head.components(separatedBy: "\r\n")
         let first = (lines.first ?? "").components(separatedBy: " ")
         guard first.count >= 2, first[0] == "GET" || first[0] == "POST" else {
@@ -156,8 +180,12 @@ final class PhotoServer {
             return
         }
 
+        // Requests coming through the relay carry this marker (the relay sets it, strips any
+        // client-supplied copy, and only forwards after the laptop signed in). So they are
+        // already authorised and the browser never needs the phone's PIN.
+        let viaRelay = headers["x-pd-relay"] == "1"
         let cookie = headers["cookie"] ?? ""
-        let authed = cookie.contains("pd=\(pin)")
+        let authed = viaRelay || cookie.contains("pd=\(pin)")
         if !authed {
             if path == "/" {
                 send(c, type: "text/html; charset=utf-8", body: Data(Web.login.utf8))
@@ -185,7 +213,12 @@ final class PhotoServer {
 
         switch path {
         case "/":
-            send(c, type: "text/html; charset=utf-8", body: Data(Web.gallery.utf8))
+            // Over the relay, hide the Wi-Fi device scanner (the relay dashboard picks the phone).
+            var html = Web.gallery
+            if viaRelay {
+                html = html.replacingOccurrences(of: "<body>", with: "<body><script>window.PD_RELAY=1</script>")
+            }
+            send(c, type: "text/html; charset=utf-8", body: Data(html.utf8))
         case "/zip":
             lock.lock()
             let ids = zipJobs.removeValue(forKey: query["job"] ?? "")
@@ -211,16 +244,16 @@ final class PhotoServer {
 
     // MARK: responses
 
-    private func send(_ c: NWConnection, status: String = "200 OK", type: String, body: Data, extra: [String] = []) {
+    private func send(_ c: Conn, status: String = "200 OK", type: String, body: Data, extra: [String] = []) {
         var h = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
         for e in extra { h += e + "\r\n" }
         h += "\r\n"
         var out = Data(h.utf8)
         out.append(body)
-        c.send(content: out, completion: .contentProcessed { _ in c.cancel() })
+        c.send(out) { _ in c.cancel() }
     }
 
-    private func sendText(_ c: NWConnection, status: String, text: String) {
+    private func sendText(_ c: Conn, status: String, text: String) {
         send(c, status: status, type: "text/plain; charset=utf-8", body: Data(text.utf8))
     }
 
@@ -263,7 +296,7 @@ final class PhotoServer {
         return PHAsset.fetchAssets(withLocalIdentifiers: [id], options: o).firstObject
     }
 
-    private func list(_ c: NWConnection, _ query: [String: String]) {
+    private func list(_ c: Conn, _ query: [String: String]) {
         if testMode {
             let kind = query["kind"] ?? "a"
             let offset = max(0, Int(query["offset"] ?? "0") ?? 0)
@@ -315,7 +348,7 @@ final class PhotoServer {
         send(c, type: "application/json; charset=utf-8", body: data, extra: ["Cache-Control: no-store"])
     }
 
-    private func image(_ c: NWConnection, _ query: [String: String], size: CGFloat, fill: Bool, quality: CGFloat) {
+    private func image(_ c: Conn, _ query: [String: String], size: CGFloat, fill: Bool, quality: CGFloat) {
         if testMode, let id = query["id"], id.hasPrefix("mock-") {
             let img = PhotoServer.mockImage(id, size: fill ? CGSize(width: size, height: size) : CGSize(width: size * 0.75, height: size))
             send(c, type: "image/jpeg", body: img.jpegData(compressionQuality: quality) ?? Data())
@@ -352,7 +385,7 @@ final class PhotoServer {
 
     // MARK: original files
 
-    private func full(_ c: NWConnection, _ query: [String: String], range: String?) {
+    private func full(_ c: Conn, _ query: [String: String], range: String?) {
         guard let id = query["id"], !id.isEmpty else {
             sendText(c, status: "404 Not Found", text: "no asset")
             return
@@ -443,7 +476,7 @@ final class PhotoServer {
 
     // MARK: ZIP of the chosen photos
 
-    private func runZip(_ c: NWConnection, ids: [String]) {
+    private func runZip(_ c: Conn, ids: [String]) {
         let z = ZipStream(c)
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
@@ -454,7 +487,7 @@ final class PhotoServer {
         }
     }
 
-    private func zipNext(_ c: NWConnection, _ z: ZipStream, _ ids: [String], _ i: Int) {
+    private func zipNext(_ c: Conn, _ z: ZipStream, _ ids: [String], _ i: Int) {
         if i >= ids.count {
             let finish = { z.finish { _ in c.cancel() } }
             if z.failed.isEmpty {
@@ -535,7 +568,7 @@ final class PhotoServer {
         }
     }
 
-    private func sendFile(_ c: NWConnection, url: URL, name: String, range: String?, download: Bool) {
+    private func sendFile(_ c: Conn, url: URL, name: String, range: String?, download: Bool) {
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
         guard let sizeNumber = attrs?[.size] as? NSNumber, let fh = try? FileHandle(forReadingFrom: url) else {
             sendText(c, status: "500 Internal Server Error", text: "file error")
@@ -578,17 +611,17 @@ final class PhotoServer {
             c.cancel()
             return
         }
-        c.send(content: Data(h.utf8), completion: .contentProcessed { [weak self] error in
-            if error != nil {
+        c.send(Data(h.utf8)) { [weak self] ok in
+            if !ok {
                 try? fh.close()
                 c.cancel()
                 return
             }
             self?.pump(c, fh, length)
-        })
+        }
     }
 
-    private func pump(_ c: NWConnection, _ fh: FileHandle, _ remaining: UInt64) {
+    private func pump(_ c: Conn, _ fh: FileHandle, _ remaining: UInt64) {
         if remaining == 0 {
             try? fh.close()
             c.cancel()
@@ -601,8 +634,8 @@ final class PhotoServer {
             c.cancel()
             return
         }
-        c.send(content: data, completion: .contentProcessed { [weak self] error in
-            if error != nil {
+        c.send(data) { [weak self] ok in
+            if !ok {
                 try? fh.close()
                 c.cancel()
                 return
@@ -615,6 +648,6 @@ final class PhotoServer {
             self.queue.async {
                 self.pump(c, fh, remaining - UInt64(data.count))
             }
-        })
+        }
     }
 }

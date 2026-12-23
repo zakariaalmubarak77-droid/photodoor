@@ -1,5 +1,4 @@
 import Foundation
-import Network
 
 /// CRC-32 (the checksum every ZIP entry needs).
 enum CRC32 {
@@ -41,7 +40,7 @@ extension Data {
 /// Streams a ZIP file (stored, not compressed: photos and videos are already compressed) over one HTTP connection,
 /// so the laptop gets all chosen photos as a single download. Uses ZIP64 only where a file or the archive passes 4 GB.
 final class ZipStream {
-    private let c: NWConnection
+    private let c: Conn
     private let q = DispatchQueue(label: "photodoor.zip")
     private var offset: UInt64 = 0
     private var central = Data()
@@ -49,23 +48,23 @@ final class ZipStream {
     private var used = Set<String>()
     private(set) var failed: [String] = []
 
-    init(_ c: NWConnection) { self.c = c }
+    init(_ c: Conn) { self.c = c }
 
     func markFailed(_ name: String) { q.async { self.failed.append(name) } }
 
     private func write(_ d: Data, _ done: @escaping (Bool) -> Void) {
-        c.send(content: d, completion: .contentProcessed { [weak self] err in
+        c.send(d) { [weak self] ok in
             guard let self = self else { done(false); return }
             self.q.async {
-                if err == nil { self.offset += UInt64(d.count) }
-                done(err == nil)
+                if ok { self.offset += UInt64(d.count) }
+                done(ok)
             }
-        })
+        }
     }
 
     func begin(filename: String, _ done: @escaping (Bool) -> Void) {
         let h = "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Disposition: attachment; filename=\"\(filename)\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
-        c.send(content: Data(h.utf8), completion: .contentProcessed { err in done(err == nil) })
+        c.send(Data(h.utf8)) { ok in done(ok) }
     }
 
     private func unique(_ name: String) -> String {

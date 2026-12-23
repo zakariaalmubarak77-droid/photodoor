@@ -10,6 +10,11 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: Relay tunnel test
+        continue-on-error: true
+        run: |
+          python3 -m pip install --quiet --break-system-packages aiohttp || python3 -m pip install --quiet aiohttp
+          python3 Remote/relay/test_relay.py
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate project
@@ -56,7 +61,7 @@ jobs:
           xcrun simctl privacy "$UDID" grant all com.zakaria.photodoor || true
           xcrun simctl privacy "$UDID" grant photos com.zakaria.photodoor || true
           mkdir shots
-          for s in chat picker-ai editor-filters home home-2 home-3 home-ai home-draw works library albums picker multipick collage generate settings new search catalog catalog-bg editor-ai editor-effects editor-background editor-draw start-effect:CIComicEffect canvas home-dark home-draw-dark collage-dark new-dark catalog-bg-dark; do
+          for s in chat picker-ai editor-filters home home-2 home-3 home-ai home-draw works library albums picker multipick collage generate settings remote new search catalog catalog-bg editor-ai editor-effects editor-background editor-draw start-effect:CIComicEffect canvas home-dark home-draw-dark collage-dark new-dark catalog-bg-dark; do
             xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
             xcrun simctl launch "$UDID" com.zakaria.photodoor -shot $s
             sleep 6

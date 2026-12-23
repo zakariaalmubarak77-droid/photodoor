@@ -29,7 +29,19 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 - `Sources/Works.swift` — history of produced images and the spending counter.
 - `Sources/Server.swift`, `Web.swift`, `KeepAlive.swift` — a small HTTP server on port 8080 that lets the owner's
   own laptop browse the phone's photos over home Wi-Fi (PIN 665858). On from the first launch (`LaptopShare`), with a
-  switch in Settings. NEVER add Bonjour (`NWListener.service`, `NWBrowser`, `NSBonjourServices`): that is what makes iOS
+  switch in Settings. Request handling talks to a `Conn` protocol (not NWConnection directly), so the exact same
+  handler serves both the Wi-Fi listener (`NWConn`) and the internet relay (`RelayConn`). The gallery's fetch paths
+  are RELATIVE so the same page works at `/` (Wi-Fi) and at `/d/<id>/` (relay).
+- `Sources/RemoteShare.swift` — "صوري خارج البيت": reach the phone's photos over the internet, not just home Wi-Fi.
+  The phone keeps ONE outgoing WebSocket (`RelayAgent`) to a relay the owner hosts for free; the relay forwards each
+  laptop request over it, and `PhotoServer.handleRelay` runs the normal handler and streams the reply back. Stateless:
+  a device token is an HMAC the relay re-derives, so it survives restarts. Pairing: Settings → «صوري خارج البيت» →
+  server URL + access code (default 665858) + device name → `POST /api/pair`. Requests over the relay carry
+  `X-PD-Relay: 1` (relay-set, so already authorised) and hide the Wi-Fi device scanner. No Bonjour anywhere, still.
+- `Remote/relay/` — the relay server (Python/aiohttp), its `requirements.txt`, and `test_relay.py` (a no-Mac
+  end-to-end tunnel test with a mock phone agent). `render.yaml` at the repo root deploys it free on Render;
+  `Remote/تشغيل-الخادم.md` is the owner's one-time setup guide. The relay keeps no photos and no database.
+- NEVER add Bonjour (`NWListener.service`, `NWBrowser`, `NSBonjourServices`): that is what makes iOS
   ask for local-network access, and the owner wants only the photo question. A plain listener needs no permission.
   The laptop page (`Web.gallery`) has tabs all / photos / videos / hidden, and a device menu: the browser scans the
   /24 subnet for `GET /who` (open, CORS) to list every phone running PhotoDoor. Recently-deleted photos are not

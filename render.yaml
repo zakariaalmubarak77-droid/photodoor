@@ -1,0 +1,21 @@
+# One-click deploy of the PhotoDoor relay to Render's free tier.
+# The owner: Render dashboard -> New -> Blueprint -> pick this repo -> Apply.
+# Render reads this file, builds the relay, and gives a public https URL.
+services:
+  - type: web
+    name: photodoor-relay
+    runtime: python
+    plan: free
+    rootDir: Remote/relay
+    buildCommand: pip install -r requirements.txt
+    startCommand: python app.py
+    healthCheckPath: /healthz
+    envVars:
+      # The code the laptop and phones type. Change it in the Render dashboard for more privacy.
+      - key: ACCESS_CODE
+        value: "665858"
+      # Signing secret for device tokens — Render generates a random value and keeps it.
+      - key: SECRET
+        generateValue: true
+      - key: PYTHON_VERSION
+        value: "3.12.6"

@@ -116,7 +116,7 @@ function addItem(it){
   var me=monthEls[it.mk];me.n++;me.count.textContent=me.n+(me.n===1?' عنصر':' عنصر');
   var i=items.length;it.i=i;items.push(it);
   var c=document.createElement('div');c.className='c'+(sel[it.id]?' sel':'');
-  var im=document.createElement('img');im.loading='lazy';im.draggable=false;im.src='/thumb?s='+thumbS()+'&id='+encodeURIComponent(it.id);c.appendChild(im);
+  var im=document.createElement('img');im.loading='lazy';im.draggable=false;im.src='thumb?s='+thumbS()+'&id='+encodeURIComponent(it.id);c.appendChild(im);
   if(it.t==='v'){var v=document.createElement('span');v.className='v';v.textContent='▶ '+dur(it.s||0);c.appendChild(v)}
   var k=document.createElement('span');k.className='k';c.appendChild(k);
   c.addEventListener('click',function(e){tileClick(e,i,e.target===k)});
@@ -125,7 +125,7 @@ function addItem(it){
 function load(){
   if(busy)return busy;
   if(offset>0&&offset>=total)return Promise.resolve();
-  busy=fetch('/api/list?kind='+kind+'&offset='+offset+'&limit=300',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+  busy=fetch('api/list?kind='+kind+'&offset='+offset+'&limit=300',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
     total=j.total;
     if(kind==='h'&&total===0&&offset===0){var n=document.createElement('div');n.className='note';
       n.innerHTML='لا توجد صور مخفية ظاهرة للتطبيق.<br>آبل تقفل الألبوم المخفي عادةً.<br>جرّب: إعدادات الهاتف ← الصور ← أطفئ قفل الألبوم المخفي ببصمة الوجه، ثم حدّث الصفحة.';grid.appendChild(n)}
@@ -156,7 +156,7 @@ function selectAll(){
   var off=0,tot=1;
   (function page(){
     if(off>=tot){items.forEach(function(it){it.el.classList.add('sel')});upd();toast('تم تحديد '+Object.keys(sel).length+' عنصر');return}
-    fetch('/api/list?kind='+kind+'&offset='+off+'&limit=500',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+    fetch('api/list?kind='+kind+'&offset='+off+'&limit=500',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
       tot=j.total;j.items.forEach(function(x){sel[x.id]=1});off+=j.items.length;if(!j.items.length)tot=off;page()}).catch(function(){toast('الهاتف لا يرد')});
   })();
 }
@@ -170,8 +170,8 @@ function selectMonth(mk){
 }
 function downloadZip(){
   var ids=Object.keys(sel);if(!ids.length)return;var b=$('zipbtn');b.disabled=true;b.textContent='جارٍ التجهيز…';
-  fetch('/api/zip',{method:'POST',headers:{'Content-Type':'text/plain'},body:ids.join('\n')}).then(function(r){return r.json()}).then(function(j){
-    var a=document.createElement('a');a.href='/zip?job='+encodeURIComponent(j.job);a.download='';document.body.appendChild(a);a.click();a.remove();
+  fetch('api/zip',{method:'POST',headers:{'Content-Type':'text/plain'},body:ids.join('\n')}).then(function(r){return r.json()}).then(function(j){
+    var a=document.createElement('a');a.href='zip?job='+encodeURIComponent(j.job);a.download='';document.body.appendChild(a);a.click();a.remove();
     toast('بدأ التنزيل: '+ids.length+' عنصر في ملف واحد. تابعه في تنزيلات كروم.',7000);
   }).catch(function(){toast('الهاتف لا يرد')}).then(function(){b.disabled=false;b.textContent='تنزيل المحدد (ملف واحد)'});
 }
@@ -217,14 +217,14 @@ var ov=$('ov'),box=$('box'),wait=$('wait');
 function fmt(it){var d=new Date(it.d*1000);return d.getDate()+' '+months[d.getMonth()]+' '+d.getFullYear()+' — '+pad(d.getHours())+':'+pad(d.getMinutes())}
 function show(i){
   cur=i;var it=items[i];box.innerHTML='';ov.style.display='flex';$('toast').style.display='none';document.body.style.overflow='hidden';
-  var id=encodeURIComponent(it.id);$('dl').href='/full?dl=1&id='+id;
+  var id=encodeURIComponent(it.id);$('dl').href='full?dl=1&id='+id;
   $('ovinfo').textContent=fmt(it)+'   ·   '+(i+1)+' من '+total;
   $('prev').style.visibility=i>0?'visible':'hidden';$('next').style.visibility=(i<items.length-1||offset<total)?'visible':'hidden';
   if(it.t==='v'){wait.textContent='جارٍ جلب الفيديو من الهاتف… قد يأخذ وقتاً إذا كان في iCloud';
-    var v=document.createElement('video');v.controls=true;v.autoplay=true;v.src='/full?id='+id;v.onloadeddata=function(){wait.textContent=''};
+    var v=document.createElement('video');v.controls=true;v.autoplay=true;v.src='full?id='+id;v.onloadeddata=function(){wait.textContent=''};
     v.onerror=function(){wait.textContent='المتصفح لا يشغّل هذا الفيديو مباشرة — اضغط: تنزيل الأصل'};box.appendChild(v)}
-  else{wait.textContent='جارٍ جلب الصورة…';var im=document.createElement('img');im.onload=function(){wait.textContent=''};im.src='/view?id='+id;box.appendChild(im)}
-  var nx=items[i+1];if(nx&&nx.t!=='v'){var p=new Image();p.src='/view?id='+encodeURIComponent(nx.id)}
+  else{wait.textContent='جارٍ جلب الصورة…';var im=document.createElement('img');im.onload=function(){wait.textContent=''};im.src='view?id='+id;box.appendChild(im)}
+  var nx=items[i+1];if(nx&&nx.t!=='v'){var p=new Image();p.src='view?id='+encodeURIComponent(nx.id)}
 }
 function nav(d){if(ov.style.display!=='flex')return;var n=cur+d;if(n<0)return;
   if(n>=items.length){if(offset<total)load().then(function(){if(n<items.length)show(n)});return}show(n)}
@@ -243,7 +243,7 @@ Array.prototype.forEach.call(document.querySelectorAll('.tabs button'),function(
 $('selbtn').onclick=function(){setSelecting(!selecting);if(!selecting)clearSel()};
 $('allbtn').onclick=selectAll;$('zipbtn').onclick=downloadZip;$('clearbtn').onclick=function(){clearSel();setSelecting(false)};
 $('size').onchange=function(){size=+this.value;try{localStorage.setItem('pd_size',size)}catch(e){};applySize();
-  var s=thumbS();items.forEach(function(it){var im=it.el.querySelector('img');im.src='/thumb?s='+s+'&id='+encodeURIComponent(it.id)})};
+  var s=thumbS();items.forEach(function(it){var im=it.el.querySelector('img');im.src='thumb?s='+s+'&id='+encodeURIComponent(it.id)})};
 if(localStorage.getItem('pd_hint')==='0')$('hint').style.display='none';
 $('hintx').onclick=function(){$('hint').style.display='none';try{localStorage.setItem('pd_hint','0')}catch(e){}};
 more.onclick=load;
@@ -280,7 +280,8 @@ function scan(){
 document.getElementById('devbtn').onclick=function(){var open=devPanel.style.display==='block';devPanel.style.display=open?'none':'block';
   if(!open){drawDevs();if(devs.length<2)scan()}};
 document.getElementById('scanbtn').onclick=scan;
-fetch('/who').then(function(r){return r.json()}).then(function(j){document.getElementById('devname').textContent=j.name;document.title='PhotoDoor — '+j.name;
+if(window.PD_RELAY){var _db=document.getElementById('devbtn');if(_db)_db.style.display='none';}
+fetch('who').then(function(r){return r.json()}).then(function(j){document.getElementById('devname').textContent=j.name;document.title='PhotoDoor — '+j.name;
   addDev(location.hostname,j.name);saveDevs()}).catch(function(){});
 load();
 </script></body></html>
