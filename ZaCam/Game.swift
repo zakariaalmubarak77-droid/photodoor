@@ -246,8 +246,8 @@ final class Numbers2048: ObservableObject {
     private func spawn() {
         var empty: [(Int, Int)] = []
         for r in 0..<4 { for c in 0..<4 where grid[r][c] == 0 { empty.append((r, c)) } }
-        guard let (r, c) = empty.randomElement() else { return }
-        grid[r][c] = Int.random(in: 0..<10) == 0 ? 4 : 2
+        guard let cell = empty.randomElement() else { return }
+        grid[cell.0][cell.1] = Int.random(in: 0..<10) == 0 ? 4 : 2
     }
 
     private func isStuck() -> Bool {
