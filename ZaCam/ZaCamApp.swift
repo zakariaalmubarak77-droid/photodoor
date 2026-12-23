@@ -36,6 +36,7 @@ final class CamModel: ObservableObject {
     @Published var elapsed = 0
     @Published var coverImage: UIImage?       // chosen picture shown instead of black
     @Published var useImageCover = false
+    @Published var useGame = UserDefaults.standard.bool(forKey: "zacamGame")   // play a game instead of black / picture
 
     let shot: String?
     private var booted = false
@@ -70,10 +71,12 @@ final class CamModel: ObservableObject {
         case "denied":
             denied = true
         case "cover":
-            useImageCover = false; screen = .cover; recording = true
+            useImageCover = false; useGame = false; screen = .cover; recording = true
         case "image":
             if coverImage == nil { coverImage = CamModel.demoCover() }
-            useImageCover = true; screen = .cover; recording = true
+            useImageCover = true; useGame = false; screen = .cover; recording = true
+        case "game":
+            useGame = true; screen = .cover; recording = true
         case "controls":
             screen = .controls; recording = true; elapsed = 73
         case "saved":
@@ -88,7 +91,13 @@ final class CamModel: ObservableObject {
     func flip() { rec.switchCamera(); front = rec.front }
     func setQuality(_ q: Int) { rec.setQuality(q); quality = q }
 
+    func setGame(_ on: Bool) {
+        useGame = on
+        UserDefaults.standard.set(on, forKey: "zacamGame")
+    }
+
     func pickedCover(_ img: UIImage?) {
+        setGame(false)
         coverImage = img
         if let img = img {
             useImageCover = true
@@ -131,10 +140,10 @@ final class CamModel: ObservableObject {
         }
     }
 
-    func tapToggle() {
-        guard recording else { return }
-        screen = (screen == .cover) ? .controls : .cover
-        applyScreen()
+    /// A normal touch never shows the camera picture. It only plays the game when the game is the cover.
+    func touched(_ p: CGPoint) {
+        guard recording, screen == .cover, useGame else { return }
+        BubbleGame.shared.touch(p)
     }
 
     /// The 3-finger triple tap: stop, save, close.
@@ -167,7 +176,7 @@ final class CamModel: ObservableObject {
     // MARK: screen cover
 
     private func applyScreen() {
-        let black = recording && screen == .cover && !useImageCover && shot == nil
+        let black = recording && screen == .cover && !useImageCover && !useGame && shot == nil
         if black {
             if savedBrightness == nil { savedBrightness = UIScreen.main.brightness }
             UIScreen.main.brightness = 0
@@ -232,11 +241,11 @@ struct CamRoot: View {
         .statusBarHidden(m.recording && m.screen == .cover)
         .persistentSystemOverlays(m.recording && m.screen == .cover ? .hidden : .automatic)
         .overlay(
-            // The 3-finger triple tap works on every screen while recording.
+            // The 3-finger triple tap works on every screen while recording. Ordinary touches only reach the game.
             Group {
                 if m.recording {
-                    ThreeFingerTap { m.stopSaveClose() }
-                        .simultaneousGesture(TapGesture().onEnded { m.tapToggle() })
+                    ThreeFingerTap(action: { m.stopSaveClose() }, touch: { m.touched($0) })
+                        .ignoresSafeArea()
                 }
             }
         )
@@ -273,8 +282,9 @@ struct SetupView: View {
                     }.pickerStyle(.segmented)
 
                     HStack(spacing: 10) {
-                        coverBtn(title: "شاشة سوداء", on: !m.useImageCover) { m.pickedCover(nil) }
-                        coverBtn(title: m.useImageCover ? "تغيير الصورة" : "صورة بدل السوداء", on: m.useImageCover) { showPicker = true }
+                        coverBtn(title: "شاشة سوداء", on: !m.useImageCover && !m.useGame) { m.pickedCover(nil) }
+                        coverBtn(title: m.useImageCover ? "تغيير الصورة" : "صورة", on: m.useImageCover && !m.useGame) { showPicker = true }
+                        coverBtn(title: "لعبة", on: m.useGame) { m.setGame(true) }
                     }
 
                     if m.denied {
@@ -293,7 +303,7 @@ struct SetupView: View {
                             .background(RoundedRectangle(cornerRadius: 20).fill(zaccent))
                     }
 
-                    Text("بعد ما يبدأ: الشاشة تصير سوداء (أو صورتك).\nلمسة ترجّع التحكم. اضغط ٣ أصابع ٣ مرات ليوقف، يحفظ، ويسكّر.")
+                    Text("بعد ما يبدأ: الشاشة تصير سوداء (أو صورتك أو اللعبة).\nاللمس العادي ما يطلّع الفيديو. اضغط ٣ أصابع ٣ مرات ليوقف، يحفظ، ويسكّر.")
                         .font(.system(size: 13)).foregroundColor(Color(white: 0.75)).multilineTextAlignment(.center)
                 }.padding(20)
                 .background(.ultraThinMaterial.opacity(0.0))
@@ -318,7 +328,9 @@ struct CoverView: View {
     @EnvironmentObject var m: CamModel
     var body: some View {
         ZStack {
-            if m.useImageCover, let img = m.coverImage {
+            if m.useGame {
+                GameView()
+            } else if m.useImageCover, let img = m.coverImage {
                 Image(uiImage: img).resizable().scaledToFill().ignoresSafeArea()
             } else {
                 Color.black.ignoresSafeArea()
@@ -346,7 +358,6 @@ struct ControlsView: View {
                 }.padding().background(Color.black.opacity(0.3))
                 Spacer()
                 VStack(spacing: 10) {
-                    Text("لمسة وحدة ترجّع الشاشة السوداء.").foregroundColor(Color(white: 0.85))
                     Text("اضغط ٣ أصابع ٣ مرات ليوقف ويحفظ ويسكّر.").font(.system(size: 15, weight: .bold)).foregroundColor(.white)
                 }.padding(18).frame(maxWidth: .infinity)
                 .background(Color.black.opacity(0.45)).padding(.bottom, 40)
@@ -385,21 +396,31 @@ struct CameraPreview: UIViewRepresentable {
     }
 }
 
-/// A full-screen tap recognizer for three fingers tapped three times.
+/// A full-screen layer: three fingers tapped three times fires `action`; every finger that lands is also reported to `touch`
+/// (window coordinates) so the game can be played underneath without any touch revealing the camera.
 struct ThreeFingerTap: UIViewRepresentable {
     let action: () -> Void
+    var touch: (CGPoint) -> Void = { _ in }
     func makeCoordinator() -> C { C(action) }
-    func makeUIView(context: Context) -> UIView {
-        let v = UIView()
+    func makeUIView(context: Context) -> TouchView {
+        let v = TouchView()
         v.backgroundColor = .clear
+        v.isMultipleTouchEnabled = true
+        v.onTouch = touch
         let g = UITapGestureRecognizer(target: context.coordinator, action: #selector(C.fire))
         g.numberOfTapsRequired = 3
         g.numberOfTouchesRequired = 3
         v.addGestureRecognizer(g)
         return v
     }
-    func updateUIView(_ uiView: UIView, context: Context) {}
+    func updateUIView(_ v: TouchView, context: Context) { v.onTouch = touch }
     final class C: NSObject { let a: () -> Void; init(_ a: @escaping () -> Void) { self.a = a }; @objc func fire() { a() } }
+    final class TouchView: UIView {
+        var onTouch: (CGPoint) -> Void = { _ in }
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            for t in touches { onTouch(t.location(in: nil)) }
+        }
+    }
 }
 
 struct CoverPicker: UIViewControllerRepresentable {
