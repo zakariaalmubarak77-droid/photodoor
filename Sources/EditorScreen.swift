@@ -83,7 +83,7 @@ struct PromptSheet: View {
                     if tool.needsSecondImage { secondCard }
                     promptCard
                     if tool.models.count > 1 { modelCard }
-                    PrimaryButton(title: "ابدأ  •  " + ltr(tool.models.count > 1 ? model.price : tool.price), icon: "sparkles") {
+                    PrimaryButton(title: "ابدأ", icon: "sparkles") {
                         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
                         let m = model
                         let s = second
@@ -1057,7 +1057,7 @@ struct EditorView: View {
                 unsaved = false
                 Works.shared.addSpend(cost)
                 Works.shared.add(image: result.image, title: tool.title, cost: cost)
-                note = "تم ✓  التكلفة: " + money(cost)
+                note = "تم ✓"
                 Haptic.done()
             } catch {
                 busy = false

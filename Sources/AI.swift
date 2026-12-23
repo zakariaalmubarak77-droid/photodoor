@@ -49,7 +49,7 @@ enum KeyStore {
         }
         let v = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if v.isEmpty { return }
-        let add: [String: Any] = [
+        var add: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
@@ -57,7 +57,11 @@ enum KeyStore {
             kSecAttrSynchronizable as String: kCFBooleanTrue!,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
         ]
-        SecItemAdd(add as CFDictionary, nil)
+        if SecItemAdd(add as CFDictionary, nil) != errSecSuccess {
+            // The synced copy was refused: keep it on this phone so it is never lost.
+            add[kSecAttrSynchronizable as String] = kCFBooleanFalse!
+            SecItemAdd(add as CFDictionary, nil)
+        }
     }
 }
 

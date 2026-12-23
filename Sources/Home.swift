@@ -190,7 +190,6 @@ struct HomeScreen: View {
         VStack(spacing: 0) {
             ScreenHeader(title: "PhotoDoor") {
                 HeaderIcon(icon: "magnifyingglass", label: "بحث") { app.showSearch = true }
-                HeaderIcon(icon: "creditcard", label: "المصروف") { app.home(3) }
             }
             TextTabs(titles: ["صور", "ذكاء اصطناعي", "رسم", "أعمالي"], selection: $app.homeTab)
             ScrollViewReader { proxy in
@@ -399,9 +398,6 @@ struct HomeScreen: View {
     private var aiTab: some View {
         VStack(alignment: .leading, spacing: 20) {
             if !hasKey { keyBanner }
-            Text("السعر مكتوب على كل أداة، ويُخصم من رصيدك في Picsart.")
-                .font(.system(size: 14))
-                .foregroundColor(Theme.sub)
             LazyVGrid(columns: aiColumns, spacing: 20) {
                 ForEach(Catalog.ai) { item in
                     Button { app.launch(item) } label: {
@@ -410,13 +406,6 @@ struct HomeScreen: View {
                     .buttonStyle(PressStyle())
                 }
             }
-            HStack {
-                Image(systemName: "creditcard.fill").foregroundColor(Theme.accent)
-                Text("المصروف من هذا التطبيق").font(.system(size: 15)).foregroundColor(Theme.text)
-                Spacer(minLength: 4)
-                Text(money(works.spent)).font(.system(size: 17, weight: .bold, design: .rounded)).foregroundColor(Theme.text)
-            }
-            .card()
         }
         .padding(.horizontal, Theme.pad)
     }
@@ -575,6 +564,7 @@ struct SettingsScreen: View {
     @State private var laptopIP = ""
     @State private var key = KeyStore.load()
     @State private var showKeySheet = false
+    @State private var keySaved = !KeyStore.load().isEmpty || Shot.active
     @State private var note = ""
     private let looks = ["تلقائي", "فاتح", "داكن"]
 
@@ -583,8 +573,10 @@ struct SettingsScreen: View {
             ScreenHeader(title: "الإعدادات")
             ScrollView {
                 VStack(spacing: 16) {
+                    // Only when no key has reached this phone yet; otherwise there would be nowhere to add it.
+                    if !keySaved { keyCard }
                     lookCard
-                    Text("PhotoDoor 13.0")
+                    Text("PhotoDoor 14.0")
                         .font(.footnote)
                         .foregroundColor(Theme.sub)
                         .padding(.top, 4)
@@ -602,6 +594,7 @@ struct SettingsScreen: View {
         }
         .background(Theme.bg)
         .sheet(isPresented: $showKeySheet) { keySheet }
+        .onAppear { keySaved = !KeyStore.load().isEmpty || Shot.active }
     }
 
     private var keySheet: some View {
@@ -802,7 +795,7 @@ struct GenerateScreen: View {
                         if let result = result { resultCard(result) }
                         promptCard
                         modelCard
-                        PrimaryButton(title: "توليد  •  " + ltr(model.price), icon: "wand.and.stars") { generate() }
+                        PrimaryButton(title: "توليد", icon: "wand.and.stars") { generate() }
                             .disabled(busy)
                     }
                     .padding(.horizontal, Theme.pad)
@@ -930,7 +923,7 @@ struct GenerateScreen: View {
                 cost = res.credits ?? 0
                 Works.shared.addSpend(cost)
                 Works.shared.add(image: res.image, title: "توليد: " + m.title, cost: cost)
-                note = "تم ✓  التكلفة: " + money(cost)
+                note = "تم ✓"
                 Haptic.done()
             } catch {
                 busy = false

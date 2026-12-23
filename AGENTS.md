@@ -59,7 +59,7 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 - Body shape: `{"params": {"model": "<id>", "params": {...}}}`. Cost comes back in `response.usage.credits` (USD).
 - Verified working: `picsart-sod-v8-2` (remove background). Others are wired from the official SDK types but not all were tested.
 - The API key is kept in the Keychain, SYNCED through the owner's iCloud (kSecAttrSynchronizable) so it follows all his phones and survives reinstalls — he enters it once, ever. An older phone-only key is migrated to the synced one on load. Never hard-code, log or commit a key.
-- Settings (v13) shows only the appearance card. No key card, no balance card, no laptop/address card. The key editor is hidden: long-press the version text to paste or change the key (only needed if the key ever changes).
+- Settings shows only the appearance card (plus the key card when no key is saved on the phone). No key card, no balance card, no laptop/address card. The key editor is hidden: long-press the version text to paste or change the key (only needed if the key ever changes).
 
 ## Design
 - Light, white, roomy; a single accent colour; tiles `#F4F4F6`; corners 20. Dark mode must keep working (Settings ← المظهر).
@@ -72,5 +72,5 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 ## Rules
 - Keep Arabic text and RTL layout. Month names: يناير … ديسمبر.
 - Do not remove existing features unless the owner asks.
-- AI tools must show their price before the owner taps them.
+- The owner asked (v14) not to see any price, cost or spending anywhere in the app. `PriceTag` draws nothing; do not bring prices back unless he asks.
 - The app is for the owner's own phone only; do not add accounts, analytics, ads or subscriptions.

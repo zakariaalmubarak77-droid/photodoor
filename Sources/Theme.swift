@@ -225,21 +225,13 @@ struct HRow<Content: View>: View {
 
 // MARK: - Small pieces
 
+/// The owner asked (23 Dec 2026) not to see any prices or spending, so this draws nothing.
+/// Prices stay in `AIModel` for reference only.
 struct PriceTag: View {
     let text: String
     var onImage = false
 
-    private var free: Bool { text == "مجاني" }
-
-    var body: some View {
-        Text(ltr(text))
-            .font(.system(size: 11, weight: .bold, design: .rounded))
-            .foregroundColor(free ? (onImage ? Color.black : Theme.sub) : Color.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(free ? (onImage ? Color.white.opacity(0.92) : Theme.tile2) : Theme.accent)
-            .clipShape(Capsule())
-    }
+    var body: some View { EmptyView() }
 }
 
 /// Light grey rounded square with an accent icon, name under it.

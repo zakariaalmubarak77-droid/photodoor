@@ -557,9 +557,6 @@ struct PhotoPickerSheet: View {
                 Text(tool.needsPrompt ? "اختر الصورة، ثم اكتب طلبك." : "اختر الصورة، والأداة تبدأ مباشرة.")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(Theme.text)
-                Text("يُخصم السعر من رصيدك عند التنفيذ فقط.")
-                    .font(.system(size: 12))
-                    .foregroundColor(Theme.sub)
             }
             Spacer(minLength: 4)
             PriceTag(text: tool.price)

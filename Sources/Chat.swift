@@ -48,14 +48,14 @@ struct ChatScreen: View {
                     Section("عند تعديل صورة") {
                         ForEach(AIModel.editors) { m in
                             Button { editModel = m } label: {
-                                Label(m.title + "  " + ltr(m.price), systemImage: editModel == m ? "checkmark" : "circle")
+                                Label(m.title, systemImage: editModel == m ? "checkmark" : "circle")
                             }
                         }
                     }
                     Section("عند رسم صورة جديدة") {
                         ForEach(AIModel.generators) { m in
                             Button { drawModel = m } label: {
-                                Label(m.title + "  " + ltr(m.price), systemImage: drawModel == m ? "checkmark" : "circle")
+                                Label(m.title, systemImage: drawModel == m ? "checkmark" : "circle")
                             }
                         }
                     }
@@ -140,7 +140,7 @@ struct ChatScreen: View {
                         .buttonStyle(PressStyle())
                 }
             }
-            Text("الكتابة بالإنجليزية تعطي نتيجة أدق. كل طلب يُخصم من رصيدك حسب النموذج.")
+            Text("الكتابة بالإنجليزية تعطي نتيجة أدق.")
                 .font(.system(size: 12))
                 .foregroundColor(Theme.sub)
                 .multilineTextAlignment(.center)
@@ -185,11 +185,6 @@ struct ChatScreen: View {
                         SmallButton(title: "المحرّر", icon: "slider.horizontal.3") { app.edit(image: img) }
                         SmallButton(title: "مشاركة", icon: "square.and.arrow.up") { shareImage(img) }
                     }
-                    if m.cost > 0 {
-                        Text("التكلفة: " + ltr(money(m.cost)))
-                            .font(.system(size: 11))
-                            .foregroundColor(Theme.sub)
-                    }
                 }
             }
             .padding(m.image != nil && m.text.isEmpty && m.fromUser ? 6 : 12)
@@ -232,7 +227,7 @@ struct ChatScreen: View {
                         Text("أعدّل على هذه الصورة")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(Theme.text)
-                        Text(editModel.title + "  •  " + ltr(editModel.price))
+                        Text(editModel.title)
                             .font(.system(size: 11))
                             .foregroundColor(Theme.sub)
                     }
@@ -266,7 +261,7 @@ struct ChatScreen: View {
                     }
                 }
             } else {
-                Text("بدون صورة: أرسم صورة جديدة  •  " + drawModel.title + "  •  " + ltr(drawModel.price))
+                Text("بدون صورة: أرسم صورة جديدة  •  " + drawModel.title)
                     .font(.system(size: 11))
                     .foregroundColor(Theme.sub)
                     .frame(maxWidth: .infinity, alignment: .leading)

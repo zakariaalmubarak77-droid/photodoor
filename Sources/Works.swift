@@ -114,7 +114,6 @@ struct WorksContent: View {
         VStack(spacing: 22) {
             HStack(spacing: 12) {
                 stat("عدد الأعمال", String(works.items.count), "square.stack.3d.up.fill")
-                stat("المصروف", money(works.spent), "creditcard.fill")
             }
             .padding(.horizontal, Theme.pad)
             if works.items.isEmpty {
@@ -191,7 +190,7 @@ struct WorkDetail: View {
                 ProgressView().tint(Theme.accent).frame(maxHeight: .infinity)
             }
             VStack(spacing: 4) {
-                Text(dateText + (item.cost > 0 ? "   •   " + money(item.cost) : ""))
+                Text(dateText)
                     .font(.footnote)
                     .foregroundColor(Theme.sub)
                     .environment(\.layoutDirection, .leftToRight)
