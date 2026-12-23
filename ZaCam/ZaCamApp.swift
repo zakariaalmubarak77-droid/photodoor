@@ -37,6 +37,7 @@ final class CamModel: ObservableObject {
     @Published var coverImage: UIImage?       // chosen picture shown instead of black
     @Published var useImageCover = false
     @Published var useGame = UserDefaults.standard.bool(forKey: "zacamGame")   // play a game instead of black / picture
+    @Published var useWeb = UserDefaults.standard.bool(forKey: "zacamWeb")     // browse the web instead of black / picture
 
     let shot: String?
     private var booted = false
@@ -52,7 +53,7 @@ final class CamModel: ObservableObject {
         #endif
         if args.contains("-demo") || shot != nil { rec.demo = true }
         front = rec.front; quality = rec.quality
-        if let d = try? Data(contentsOf: coverURL), let img = UIImage(data: d) { coverImage = img; useImageCover = true }
+        if let d = try? Data(contentsOf: coverURL), let img = UIImage(data: d) { coverImage = img; if !useGame && !useWeb { useImageCover = true } }
         rec.onSaved = { [weak self] ok in self?.afterSaved(ok) }
     }
 
@@ -71,12 +72,14 @@ final class CamModel: ObservableObject {
         case "denied":
             denied = true
         case "cover":
-            useImageCover = false; useGame = false; screen = .cover; recording = true
+            useImageCover = false; useGame = false; useWeb = false; screen = .cover; recording = true
         case "image":
             if coverImage == nil { coverImage = CamModel.demoCover() }
-            useImageCover = true; useGame = false; screen = .cover; recording = true
+            useImageCover = true; useGame = false; useWeb = false; screen = .cover; recording = true
         case "game":
             useGame = true; screen = .cover; recording = true
+        case "web":
+            useWeb = true; screen = .cover; recording = true
         case "controls":
             screen = .controls; recording = true; elapsed = 73
         case "saved":
@@ -93,11 +96,20 @@ final class CamModel: ObservableObject {
 
     func setGame(_ on: Bool) {
         useGame = on
+        if on { useWeb = false; useImageCover = false; UserDefaults.standard.set(false, forKey: "zacamWeb") }
         UserDefaults.standard.set(on, forKey: "zacamGame")
     }
 
+    func setWeb(_ on: Bool) {
+        useWeb = on
+        if on { useGame = false; useImageCover = false; UserDefaults.standard.set(false, forKey: "zacamGame") }
+        UserDefaults.standard.set(on, forKey: "zacamWeb")
+    }
+
     func pickedCover(_ img: UIImage?) {
-        setGame(false)
+        useGame = false; useWeb = false
+        UserDefaults.standard.set(false, forKey: "zacamGame")
+        UserDefaults.standard.set(false, forKey: "zacamWeb")
         coverImage = img
         if let img = img {
             useImageCover = true
@@ -142,7 +154,7 @@ final class CamModel: ObservableObject {
 
     /// A normal touch never shows the camera picture. It only plays the game when the game is the cover.
     func touched(_ p: CGPoint) {
-        guard recording, screen == .cover, useGame else { return }
+        guard recording, screen == .cover, useGame else { return }  // web has its own gesture; black/picture ignore touches
         BubbleGame.shared.touch(p)
     }
 
@@ -176,7 +188,7 @@ final class CamModel: ObservableObject {
     // MARK: screen cover
 
     private func applyScreen() {
-        let black = recording && screen == .cover && !useImageCover && !useGame && shot == nil
+        let black = recording && screen == .cover && !useImageCover && !useGame && !useWeb && shot == nil
         if black {
             if savedBrightness == nil { savedBrightness = UIScreen.main.brightness }
             UIScreen.main.brightness = 0
@@ -238,12 +250,12 @@ struct CamRoot: View {
             case .saved: SavedView()
             }
         }
-        .statusBarHidden(m.recording && m.screen == .cover)
-        .persistentSystemOverlays(m.recording && m.screen == .cover ? .hidden : .automatic)
+        .statusBarHidden(m.recording && m.screen == .cover && !m.useWeb)
+        .persistentSystemOverlays(m.recording && m.screen == .cover && !m.useWeb ? .hidden : .automatic)
         .overlay(
             // The 3-finger triple tap works on every screen while recording. Ordinary touches only reach the game.
             Group {
-                if m.recording {
+                if m.recording && !m.useWeb {
                     ThreeFingerTap(action: { m.stopSaveClose() }, touch: { m.touched($0) })
                         .ignoresSafeArea()
                 }
@@ -285,6 +297,7 @@ struct SetupView: View {
                         coverBtn(title: "شاشة سوداء", on: !m.useImageCover && !m.useGame) { m.pickedCover(nil) }
                         coverBtn(title: m.useImageCover ? "تغيير الصورة" : "صورة", on: m.useImageCover && !m.useGame) { showPicker = true }
                         coverBtn(title: "لعبة", on: m.useGame) { m.setGame(true) }
+                        coverBtn(title: "تصفّح", on: m.useWeb) { m.setWeb(true) }
                     }
 
                     if m.denied {
@@ -303,7 +316,7 @@ struct SetupView: View {
                             .background(RoundedRectangle(cornerRadius: 20).fill(zaccent))
                     }
 
-                    Text("بعد ما يبدأ: الشاشة تصير سوداء (أو صورتك أو اللعبة).\nاللمس العادي ما يطلّع الفيديو. اضغط ٣ أصابع ٣ مرات ليوقف، يحفظ، ويسكّر.")
+                    Text("بعد ما يبدأ: الشاشة تصير سوداء (أو صورتك أو لعبة أو متصفّح).\nاللمس العادي ما يطلّع الفيديو. اضغط ٣ أصابع ٣ مرات ليوقف، يحفظ، ويسكّر.")
                         .font(.system(size: 13)).foregroundColor(Color(white: 0.75)).multilineTextAlignment(.center)
                 }.padding(20)
                 .background(.ultraThinMaterial.opacity(0.0))
@@ -328,7 +341,9 @@ struct CoverView: View {
     @EnvironmentObject var m: CamModel
     var body: some View {
         ZStack {
-            if m.useGame {
+            if m.useWeb {
+                BrowseView()
+            } else if m.useGame {
                 GameView()
             } else if m.useImageCover, let img = m.coverImage {
                 Image(uiImage: img).resizable().scaledToFill().ignoresSafeArea()

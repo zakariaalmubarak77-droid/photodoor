@@ -45,12 +45,13 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 - `Recorder` (Camera.swift): AVCaptureSession + AVCaptureMovieFileOutput, video only (NO audio, no torch/flash), front/back,
   quality 4K/1080p/720p. Records to a temp .mov, then saves to the Photos library (add-only permission). On background it
   stops and saves so nothing is lost.
-- `ZaCamApp.swift`: setup screen (live preview, pick camera/quality, choose black screen or a cover picture via PHPicker,
-  or a game, big "ابدأ التسجيل"). Recording only starts when the owner presses record. While recording the screen shows black
-  (brightness 0), the chosen picture, or the bubble game (`Game.swift`, original, drawn in a Canvas). Ordinary touches NEVER
+- `ZaCamApp.swift`: setup screen (live preview, pick camera/quality, choose black screen, a cover picture via PHPicker,
+  a game, or an in-app web browser, big "ابدأ التسجيل"). Recording only starts when the owner presses record. While recording the screen shows black
+  (brightness 0), the chosen picture, the bubble game (`Game.swift`, original, drawn in a Canvas), or an in-app browser (`Browse.swift`,
+  WKWebView over the still-recording preview — leaving the app for Safari/Facebook would make iOS stop the camera, 2.4). Ordinary touches NEVER
   show the camera picture (owner asked, 2.3) — they only play the game; a 3-finger triple tap (`ThreeFingerTap`, which also
   forwards touches to the game) stops, saves to Photos, then `exit(0)` closes the app. iOS still shows the green camera dot and stops the camera when locked.
-- `-shot setup|cover|image|game|controls|saved|denied` drives the workflow screenshots; `-demo`/simulator skip the real camera.
+- `-shot setup|cover|image|game|web|controls|saved|denied` drives the workflow screenshots; `-demo`/simulator skip the real camera.
 - CamRoot keeps ONE `CameraPreview` mounted for setup/cover/controls (the cover view draws black or the picture on top); removing the preview when switching to the black cover was interrupting the 4K recording after a few frames (fixed 2.2). Background no longer force-stops; iOS stops the camera itself and the delegate saves.
 
 ## Picsart API
