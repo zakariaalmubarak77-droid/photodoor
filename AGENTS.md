@@ -39,7 +39,11 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   each phone — so the server URL + code are BAKED IN (`RemoteShare.bakedURL` / `bakedCode`, kept in step with
   `render.yaml`'s service name) and also stored in the iCloud Keychain, so a URL typed on one phone follows the rest.
   Remote sharing is ON by default; each phone auto-pairs itself on launch (`POST /api/pair`, retried until the relay is
-  up) with no taps. Settings → «صوري خارج البيت» is just status + an optional «استخدام خادم آخر» override.
+  up) with no taps. There is NO remote UI: the owner asked (v15.1) for nothing about servers or connections in the app,
+  so Settings shows only the appearance card (plus the key card when no key). The whole feature runs silently from the
+  baked URL + iCloud-synced config; `RelayAgent.start()` is wired in `App.swift`'s `LaptopShare.apply()`, not from a toggle.
+  If Render ever assigns a different subdomain, change `RemoteShare.bakedURL` (+ `render.yaml` name) and rebuild — do not
+  add a settings field back unless the owner asks. The device name shown on the laptop defaults to `UIDevice.current.name`.
   Requests over the relay carry `X-PD-Relay: 1` (relay-set, so already authorised) and hide the Wi-Fi device scanner.
   No Bonjour anywhere, still.
 - `Remote/relay/` — the relay server (Python/aiohttp), its `requirements.txt`, and `test_relay.py` (a no-Mac

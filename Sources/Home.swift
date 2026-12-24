@@ -566,13 +566,6 @@ struct SettingsScreen: View {
     @State private var showKeySheet = false
     @State private var keySaved = !KeyStore.load().isEmpty || Shot.active
     @State private var note = ""
-    @ObservedObject private var relay = RelayAgent.shared
-    @AppStorage(RemoteShare.onKey) private var remoteOn = true
-    @State private var relayInput = RemoteShare.syncedURL
-    @State private var accessCode = RemoteShare.bakedCode
-    @State private var remoteNote = ""
-    @State private var linking = false
-    @State private var showServerEdit = false
     private let looks = ["تلقائي", "فاتح", "داكن"]
 
     var body: some View {
@@ -582,9 +575,8 @@ struct SettingsScreen: View {
                 VStack(spacing: 16) {
                     // Only when no key has reached this phone yet; otherwise there would be nowhere to add it.
                     if !keySaved { keyCard }
-                    remoteCard
                     lookCard
-                    Text("PhotoDoor 15.0")
+                    Text("PhotoDoor 15.1")
                         .font(.footnote)
                         .foregroundColor(Theme.sub)
                         .padding(.top, 4)
@@ -750,97 +742,6 @@ struct SettingsScreen: View {
         }
         .card()
         .onAppear { laptopIP = localIP() }
-    }
-
-    private func remoteField(_ placeholder: String, _ text: Binding<String>, ltr: Bool = false, secure: Bool = false) -> some View {
-        Group {
-            if secure {
-                SecureField(placeholder, text: text)
-            } else {
-                TextField(placeholder, text: text)
-            }
-        }
-        .textInputAutocapitalization(.never)
-        .autocorrectionDisabled()
-        .foregroundColor(Theme.text)
-        .padding(12)
-        .background(Theme.bg)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .environment(\.layoutDirection, ltr ? .leftToRight : .rightToLeft)
-    }
-
-    private var remoteCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            title("صوري خارج البيت", "globe")
-            Toggle(isOn: $remoteOn) {
-                Text("تشغيل").font(.system(size: 15)).foregroundColor(Theme.text)
-            }
-            .tint(Theme.accent)
-            .onChange(of: remoteOn) { on in
-                RemoteShare.isOn = on
-                if on { RelayAgent.shared.start() } else { RelayAgent.shared.stop() }
-            }
-            if remoteOn {
-                HStack {
-                    Text("الحالة")
-                        .font(.system(size: 15)).foregroundColor(Theme.text)
-                    Spacer()
-                    Text(relay.statusText)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(relay.status == .online ? Theme.accent : Theme.sub)
-                }
-                Text("اسم هذا الجهاز (يظهر على اللابتوب):")
-                    .font(.footnote).foregroundColor(Theme.sub)
-                remoteField("مثال: آيفون البيت", $deviceName)
-                Text("الخادم: " + RemoteShare.effectiveURL)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundColor(Theme.sub)
-                    .lineLimit(1).truncationMode(.middle)
-                    .environment(\.layoutDirection, .leftToRight)
-                if showServerEdit {
-                    remoteField("رابط الخادم، مثال: https://…onrender.com", $relayInput, ltr: true)
-                    remoteField("الرمز", $accessCode, ltr: true)
-                    Button {
-                        linkPhone()
-                    } label: {
-                        Text(linking ? "جارٍ الحفظ…" : "حفظ الخادم")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
-                            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.accent))
-                    }
-                    .disabled(linking)
-                } else {
-                    SmallButton(title: "استخدام خادم آخر", icon: "arrow.triangle.2.circlepath") {
-                        relayInput = RemoteShare.syncedURL
-                        showServerEdit = true
-                    }
-                }
-            }
-            if !remoteNote.isEmpty {
-                Text(remoteNote).font(.footnote.weight(.semibold)).foregroundColor(Theme.accent)
-            }
-            Text("يشتغل لحاله بعد تثبيت التطبيق — ما تحتاج تكتب شي. يشترط تكون شغّلت الخادم مرّة وحدة، والتطبيق مفتوح أو شغّال بالخلفية على الآيفون.")
-                .font(.footnote).foregroundColor(Theme.sub)
-        }
-        .card()
-    }
-
-    private func linkPhone() {
-        let u = relayInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        if u.isEmpty { remoteNote = "اكتب رابط الخادم أولاً."; return }
-        linking = true
-        remoteNote = "جارٍ الحفظ…"
-        RelayAgent.shared.setServerAndConnect(url: u, code: accessCode) { ok, msg in
-            linking = false
-            remoteNote = msg
-            if ok {
-                showServerEdit = false
-                remoteOn = true
-                Haptic.done()
-            }
-        }
     }
 
     private var lookCard: some View {
