@@ -183,7 +183,6 @@ struct HomeScreen: View {
     @EnvironmentObject private var app: AppState
     @ObservedObject private var works = Works.shared
     @ObservedObject private var lib = PhotoLib.shared
-    @State private var hasKey = !KeyStore.load().isEmpty
     private let aiColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
     var body: some View {
@@ -209,8 +208,6 @@ struct HomeScreen: View {
             .transition(.opacity)
         }
         .background(Theme.bg)
-        .onAppear { hasKey = !KeyStore.load().isEmpty }
-        .onChange(of: app.tab) { _ in hasKey = !KeyStore.load().isEmpty }
     }
 
     @ViewBuilder
@@ -227,7 +224,6 @@ struct HomeScreen: View {
 
     private var photosTab: some View {
         VStack(spacing: 30) {
-            if !hasKey { keyBanner.padding(.horizontal, Theme.pad) }
             if !works.items.isEmpty { recentWorks }
             if showPhones { recentPhotos }
             quickTools
@@ -364,32 +360,10 @@ struct HomeScreen: View {
         }
     }
 
-    private var keyBanner: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "key.fill")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundColor(Theme.accent)
-                .frame(width: 42, height: 42)
-                .background(Theme.bg)
-                .clipShape(Circle())
-            VStack(alignment: .leading, spacing: 3) {
-                Text("فعّل أدوات الذكاء")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(Theme.text)
-                Text("أضف مفتاح Picsart من اللابتوب: صفحة صورك ← 🔑 المفتاح")
-                    .font(.system(size: 13))
-                    .foregroundColor(Theme.sub)
-            }
-            Spacer(minLength: 4)
-        }
-        .card(14)
-    }
-
     // MARK: AI tab
 
     private var aiTab: some View {
         VStack(alignment: .leading, spacing: 20) {
-            if !hasKey { keyBanner }
             LazyVGrid(columns: aiColumns, spacing: 20) {
                 ForEach(Catalog.ai) { item in
                     Button { app.launch(item) } label: {
@@ -549,11 +523,7 @@ struct CatalogScreen: View {
 // MARK: - Settings
 
 struct SettingsScreen: View {
-    @ObservedObject private var works = Works.shared
     @AppStorage("appearance") private var appearance = 0
-    @AppStorage(LaptopShare.key) private var laptopOn = true
-    @AppStorage(LaptopShare.nameKey) private var deviceName = ""
-    @State private var laptopIP = ""
     private let looks = ["تلقائي", "فاتح", "داكن"]
 
     var body: some View {
@@ -562,7 +532,7 @@ struct SettingsScreen: View {
             ScrollView {
                 VStack(spacing: 16) {
                     lookCard
-                    Text("PhotoDoor 15.2")
+                    Text("PhotoDoor 15.3")
                         .font(.footnote)
                         .foregroundColor(Theme.sub)
                         .padding(.top, 4)
@@ -582,77 +552,6 @@ struct SettingsScreen: View {
             Text(text).foregroundColor(Theme.text)
         }
         .font(.system(size: 17, weight: .bold))
-    }
-
-    private var spendCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            title("الرصيد", "creditcard.fill")
-            HStack {
-                Text("المصروف من هذا التطبيق")
-                    .font(.system(size: 15))
-                    .foregroundColor(Theme.text)
-                Spacer(minLength: 4)
-                Text(money(works.spent))
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundColor(Theme.text)
-            }
-            HStack(spacing: 8) {
-                SmallButton(title: "صفّر العدّاد", icon: "arrow.counterclockwise") { works.resetSpend() }
-                SmallButton(title: "حسابي في Picsart", icon: "safari") {
-                    if let u = URL(string: "https://picsart.com/api-platform/dashboard/billing") {
-                        UIApplication.shared.open(u)
-                    }
-                }
-            }
-            Text("الرصيد الحقيقي المتبقي تراه في حسابك في Picsart. الدفع مسبق: ما ينخصم أكثر مما شحنته.")
-                .font(.footnote)
-                .foregroundColor(Theme.sub)
-        }
-        .card()
-    }
-
-    private var laptopCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            title("صوري على اللابتوب", "laptopcomputer")
-            Toggle(isOn: $laptopOn) {
-                Text("تشغيل")
-                    .font(.system(size: 15))
-                    .foregroundColor(Theme.text)
-            }
-            .tint(Theme.accent)
-            .onChange(of: laptopOn) { _ in
-                LaptopShare.apply()
-                laptopIP = localIP()
-            }
-            if laptopOn {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("افتح هذا العنوان في متصفح اللابتوب:")
-                        .font(.footnote)
-                        .foregroundColor(Theme.sub)
-                    Text(ltr(laptopIP.isEmpty ? "لا يوجد واي فاي" : "http://" + laptopIP + ":8080"))
-                        .font(.system(size: 16, weight: .semibold, design: .monospaced))
-                        .foregroundColor(Theme.text)
-                    Text("الرمز: " + ltr("665858"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Theme.accent)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("اسم هذا الجهاز (يظهر في قائمة الأجهزة على اللابتوب):")
-                        .font(.footnote)
-                        .foregroundColor(Theme.sub)
-                    TextField("مثال: هاتف زكريا", text: $deviceName)
-                        .foregroundColor(Theme.text)
-                        .padding(12)
-                        .background(Theme.bg)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-            }
-            Text("تعمل من أول فتح للتطبيق، على واي فاي البيت فقط، وبدون أي إذن إضافي. ثبّت التطبيق على كل أجهزتك، واختر بينها من صفحة اللابتوب.")
-                .font(.footnote)
-                .foregroundColor(Theme.sub)
-        }
-        .card()
-        .onAppear { laptopIP = localIP() }
     }
 
     private var lookCard: some View {
@@ -815,7 +714,7 @@ struct GenerateScreen: View {
             return
         }
         if KeyStore.load().isEmpty {
-            errorText = "أضف مفتاح Picsart من اللابتوب (صفحة صورك ← 🔑 المفتاح)."
+            errorText = "تواصل مع المطوّر."
             showError = true
             return
         }

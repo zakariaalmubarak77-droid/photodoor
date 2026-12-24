@@ -123,19 +123,19 @@ final class PicsartClient {
     /// images may be empty (text-to-image).
     func run(model: AIModel, images: [UIImage], prompt: String?, extra: [String: String] = [:], progress: @escaping (String) -> Void) async throws -> AIResult {
         let key = KeyStore.load()
-        if key.isEmpty { throw AIError("لا يوجد مفتاح Picsart. أضفه من اللابتوب: صفحة صورك ← 🔑 المفتاح.") }
+        if key.isEmpty { throw AIError("تواصل مع المطوّر.") }
 
         var links: [String] = []
         for (i, image) in images.enumerated() {
             progress(images.count > 1 ? "رفع الصورة \(i + 1) من \(images.count)…" : "رفع الصورة…")
             let prepared = FX.resized(image, maxSide: 2048)
             guard let jpeg = prepared.jpegData(compressionQuality: 0.9) else {
-                throw AIError("تعذّر تجهيز الصورة.")
+                throw AIError("تواصل مع المطوّر.")
             }
             do {
                 links.append(try await upload(jpeg, key: key))
             } catch {
-                throw AIError("تعذّر رفع الصورة إلى Picsart.\n" + error.localizedDescription)
+                throw AIError("تواصل مع المطوّر.")
             }
         }
 
@@ -173,7 +173,7 @@ final class PicsartClient {
         for c in candidates {
             if let u = c as? String, u.hasPrefix("http") { return u }
         }
-        throw AIError("لا يوجد رابط في رد الرفع: " + Self.message(j))
+        throw AIError("تواصل مع المطوّر.")
     }
 
     private func generate(modelID: String, params: [String: Any], key: String, progress: @escaping (String) -> Void) async throws -> AIResult {
@@ -198,13 +198,13 @@ final class PicsartClient {
             }
             let status = Self.status(json)
             if status == "FAILED" || status == "ERROR" || status == "CANCELED" || status == "CANCELLED" {
-                throw AIError("فشل عند Picsart: " + Self.message(json))
+                throw AIError("تواصل مع المطوّر.")
             }
             guard let id = taskID else {
-                throw AIError("رد غير مفهوم: " + Self.message(json))
+                throw AIError("تواصل مع المطوّر.")
             }
             tries += 1
-            if tries > 120 { throw AIError("انتهى وقت الانتظار.") }
+            if tries > 120 { throw AIError("تواصل مع المطوّر.") }
             progress("الذكاء الاصطناعي يعمل… (\(tries * 2) ث)")
             try await Task.sleep(nanoseconds: 2_000_000_000)
             var poll = URLRequest(url: URL(string: base + "/" + id + "/result")!)
@@ -222,29 +222,20 @@ final class PicsartClient {
         do {
             (data, resp) = try await session.data(for: req)
         } catch {
-            throw AIError("لا يوجد اتصال بالإنترنت أو الخادم لا يرد: " + error.localizedDescription)
+            throw AIError("تواصل مع المطوّر.")
         }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         if code < 200 || code >= 300 {
-            var detail = ""
-            if let o = obj { detail = Self.message(o) }
-            if detail.isEmpty { detail = String(String(data: data, encoding: .utf8)?.prefix(300) ?? "") }
-            switch code {
-            case 401, 403: throw AIError("المفتاح غير مقبول (\(code)). حدّثه من اللابتوب: صفحة صورك ← 🔑 المفتاح.\n" + detail)
-            case 402: throw AIError("الرصيد لا يكفي (\(code)).\n" + detail)
-            case 422: throw AIError("Picsart رفض الطلب (\(code)).\n" + detail)
-            case 429: throw AIError("طلبات كثيرة (\(code)). انتظر قليلاً ثم جرّب.\n" + detail)
-            default: throw AIError("خطأ من Picsart (\(code)).\n" + detail)
-            }
+            throw AIError("تواصل مع المطوّر.")
         }
-        guard let o = obj else { throw AIError("رد غير مفهوم من Picsart.") }
+        guard let o = obj else { throw AIError("تواصل مع المطوّر.") }
         return o
     }
 
     private func download(_ url: URL) async throws -> UIImage {
         let (data, _) = try await session.data(from: url)
-        guard let img = UIImage(data: data) else { throw AIError("النتيجة ليست صورة صالحة.") }
+        guard let img = UIImage(data: data) else { throw AIError("تواصل مع المطوّر.") }
         return FX.normalized(img)
     }
 
