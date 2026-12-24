@@ -123,7 +123,7 @@ final class PicsartClient {
     /// images may be empty (text-to-image).
     func run(model: AIModel, images: [UIImage], prompt: String?, extra: [String: String] = [:], progress: @escaping (String) -> Void) async throws -> AIResult {
         let key = KeyStore.load()
-        if key.isEmpty { throw AIError("لا يوجد كود. افتح الإعدادات والصق كود Picsart.") }
+        if key.isEmpty { throw AIError("لا يوجد مفتاح Picsart. أضفه من اللابتوب: صفحة صورك ← 🔑 المفتاح.") }
 
         var links: [String] = []
         for (i, image) in images.enumerated() {
@@ -231,7 +231,7 @@ final class PicsartClient {
             if let o = obj { detail = Self.message(o) }
             if detail.isEmpty { detail = String(String(data: data, encoding: .utf8)?.prefix(300) ?? "") }
             switch code {
-            case 401, 403: throw AIError("الكود غير مقبول (\(code)). تأكد من الكود في الإعدادات.\n" + detail)
+            case 401, 403: throw AIError("المفتاح غير مقبول (\(code)). حدّثه من اللابتوب: صفحة صورك ← 🔑 المفتاح.\n" + detail)
             case 402: throw AIError("الرصيد لا يكفي (\(code)).\n" + detail)
             case 422: throw AIError("Picsart رفض الطلب (\(code)).\n" + detail)
             case 429: throw AIError("طلبات كثيرة (\(code)). انتظر قليلاً ثم جرّب.\n" + detail)

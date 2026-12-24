@@ -100,6 +100,10 @@ jobs:
             echo "zip test:"; unzip -l test.zip; unzip -t test.zip | tail -1
             python3 -c "import zipfile; z=zipfile.ZipFile('test.zip'); print('python zip check:', z.testzip(), z.namelist())"
             echo "zip job used twice: $(curl -s -m 5 -b pj -o /dev/null -w '%{http_code}' "$B/zip?job=$JOB")"
+            echo "key page: $(curl -s -m 5 -b pj "$B/key" | grep -o 'مفتاح تعديل الصور' | head -1)"
+            echo "keystatus before: $(curl -s -m 5 -b pj "$B/api/keystatus")"
+            echo "setkey: $(curl -s -m 5 -b pj -X POST -H 'Content-Type: text/plain' --data-binary 'TESTKEY-abcd1234' "$B/api/setkey")"
+            echo "keystatus after: $(curl -s -m 5 -b pj "$B/api/keystatus")"
           } > $T 2>&1
           cat $T
           CH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"

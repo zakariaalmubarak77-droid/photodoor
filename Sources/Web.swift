@@ -13,6 +13,55 @@ button{font-size:20px;margin-top:16px;padding:10px 30px;border-radius:10px;borde
 document.getElementById('p').addEventListener('keydown',function(e){if(e.key==='Enter')go()})</script></body></html>
 """#
 
+    // The owner manages the Picsart editing key from the laptop (he asked for nothing about keys
+    // on the phone). Reached at /key (Wi-Fi) or /d/<id>/key (relay). Write-only + masked status.
+    static let keyPage = #"""
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>PhotoDoor — المفتاح</title>
+<style>body{background:#0f0f12;color:#ececf1;font-family:Segoe UI,Tahoma,sans-serif;margin:0}
+.wrap{max-width:560px;margin:0 auto;padding:40px 20px}
+.brand{font-weight:700;font-size:24px;direction:ltr;text-align:center;margin-bottom:6px}.brand b{color:#B128C7}
+h2{text-align:center;font-size:19px;font-weight:700;margin:14px 0 20px}
+.card{background:#1b1b20;border:1px solid #26262c;border-radius:18px;padding:22px}
+.st{font-size:15px;margin-bottom:16px;padding:12px 14px;border-radius:12px;background:#222;border:1px solid #333}
+.st.ok{color:#35c759;border-color:#245b33}.st.no{color:#9a9aa6}
+label{display:block;font-size:14px;color:#9a9aa6;margin:4px 2px 8px}
+input{width:100%;box-sizing:border-box;font-size:18px;padding:13px;border-radius:12px;border:1px solid #333;background:#0f0f12;color:#fff;direction:ltr}
+button{width:100%;margin-top:16px;font-size:17px;font-weight:700;padding:13px;border-radius:12px;border:0;background:#B128C7;color:#fff;cursor:pointer}
+.msg{text-align:center;margin-top:14px;min-height:20px;font-size:15px}
+.note{color:#9a9aa6;font-size:13px;line-height:1.9;margin-top:18px}
+a.back{display:block;text-align:center;margin-top:22px;color:#B128C7;font-size:15px;text-decoration:none}</style></head>
+<body><div class="wrap">
+<div class="brand">Photo<b>Door</b></div>
+<h2>مفتاح تعديل الصور (Picsart)</h2>
+<div class="card">
+<div id="st" class="st no">…</div>
+<label>الصق المفتاح الجديد هنا:</label>
+<input id="k" type="password" autocomplete="off" placeholder="Picsart API key">
+<button onclick="save()">حفظ المفتاح</button>
+<div class="msg" id="m"></div>
+<div class="note">الصق المفتاح مرّة وحدة — بينحفظ على الهاتف ويتزامن لكل هواتفك عبر iCloud.<br>لمّا يخلص الرصيد بس تشحن ونفس المفتاح بيضل شغّال، ما بتحتاج تغيّره.</div>
+</div>
+<a class="back" href="./">‹ رجوع للصور</a>
+</div>
+<script>
+function stat(){fetch('api/keystatus',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+  var s=document.getElementById('st');
+  if(j.set){s.className='st ok';s.textContent='مفتاح محفوظ ✓ '+(j.hint||'')}
+  else{s.className='st no';s.textContent='لا يوجد مفتاح بعد — الصق مفتاحك للبدء.'}
+}).catch(function(){})}
+function save(){var v=document.getElementById('k').value.trim();var m=document.getElementById('m');
+  if(!v){m.style.color='#ff6b6b';m.textContent='الصق المفتاح أولاً.';return}
+  m.style.color='#9a9aa6';m.textContent='جارٍ الحفظ…';
+  fetch('api/setkey',{method:'POST',headers:{'Content-Type':'text/plain'},body:v})
+  .then(function(r){return r.json()}).then(function(j){
+    if(j.ok){m.style.color='#35c759';m.textContent='تم الحفظ ✓';document.getElementById('k').value='';stat()}
+    else{m.style.color='#ff6b6b';m.textContent='ما انحفظ، جرّب مرة ثانية.'}
+  }).catch(function(){m.style.color='#ff6b6b';m.textContent='تعذّر الحفظ.'})}
+stat();
+</script></body></html>
+"""#
+
     static let gallery = #"""
 <!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>PhotoDoor</title>
@@ -82,6 +131,7 @@ header button.on{background:var(--a);color:#fff}
 <span class="sep"></span>
 <button id="selbtn">تحديد</button><button id="allbtn">تحديد الكل</button>
 <select id="size" title="حجم الصور"><option value="140">صغير</option><option value="190">وسط</option><option value="260">كبير</option></select>
+<button id="keybtn" onclick="location.href='key'" title="مفتاح تعديل الصور">🔑 المفتاح</button>
 <span id="info"></span>
 </header>
 <div id="devs"><div id="devlist"></div><div id="devmsg"></div><button class="d" id="scanbtn">بحث عن أجهزتي في الشبكة</button></div>

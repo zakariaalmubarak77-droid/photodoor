@@ -205,6 +205,13 @@ final class PhotoServer {
                 lock.lock(); zipJobs[token] = ids; lock.unlock()
                 let data = (try? JSONSerialization.data(withJSONObject: ["job": token, "count": ids.count], options: [])) ?? Data("{}".utf8)
                 send(c, type: "application/json; charset=utf-8", body: data, extra: ["Cache-Control: no-store"])
+            } else if path == "/api/setkey" {
+                // The owner manages the Picsart key from the laptop; it is saved to the phone's
+                // iCloud-synced Keychain, so it follows all his phones. Write-only: never returned.
+                let key = String(decoding: body, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                KeyStore.save(key)
+                let data = (try? JSONSerialization.data(withJSONObject: ["ok": !KeyStore.load().isEmpty], options: [])) ?? Data("{}".utf8)
+                send(c, type: "application/json; charset=utf-8", body: data, extra: ["Cache-Control: no-store"])
             } else {
                 sendText(c, status: "405 Method Not Allowed", text: "no")
             }
@@ -228,6 +235,15 @@ final class PhotoServer {
             } else {
                 sendText(c, status: "404 Not Found", text: "no job")
             }
+        case "/key":
+            send(c, type: "text/html; charset=utf-8", body: Data(Web.keyPage.utf8))
+        case "/api/keystatus":
+            // Only whether a key is set, plus a masked tail — never the key itself.
+            let k = KeyStore.load()
+            var info: [String: Any] = ["set": !k.isEmpty]
+            if k.count >= 4 { info["hint"] = "••••" + String(k.suffix(4)) }
+            let data = (try? JSONSerialization.data(withJSONObject: info, options: [])) ?? Data("{}".utf8)
+            send(c, type: "application/json; charset=utf-8", body: data, extra: ["Cache-Control: no-store"])
         case "/api/list":
             list(c, query)
         case "/thumb":

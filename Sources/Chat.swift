@@ -310,7 +310,7 @@ struct ChatScreen: View {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty || busy { return }
         if KeyStore.load().isEmpty {
-            messages.append(ChatMessage(fromUser: false, text: "أضف كود Picsart أولاً من الإعدادات، ثم ارجع هنا.", isError: true))
+            messages.append(ChatMessage(fromUser: false, text: "أضف مفتاح Picsart من اللابتوب (صفحة صورك ← 🔑 المفتاح)، ثم ارجع هنا.", isError: true))
             return
         }
         Haptic.tap()

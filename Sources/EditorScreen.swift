@@ -1027,7 +1027,7 @@ struct EditorView: View {
     private func tapAI(_ tool: AITool) {
         if busy || current == nil { return }
         if KeyStore.load().isEmpty {
-            fail("أضف كود Picsart أولاً: الإعدادات ← كود Picsart.")
+            fail("أضف مفتاح Picsart من اللابتوب: صفحة صورك ← 🔑 المفتاح.")
             return
         }
         if tool.needsPrompt {
