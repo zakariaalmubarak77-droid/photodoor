@@ -141,59 +141,70 @@ def page(body: str) -> web.Response:
 
 LOGIN_HTML = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>PhotoDoor</title>
-<style>body{{background:#0f0f12;color:#ececf1;font-family:Segoe UI,Tahoma,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}}
-.b{{text-align:center}}.brand{{font-size:26px;font-weight:700;direction:ltr;margin-bottom:18px}}.brand b{{color:#B128C7}}
-input{{font-size:30px;width:220px;text-align:center;letter-spacing:6px;padding:12px;border-radius:12px;border:1px solid #333;background:#1f1f24;color:#fff}}
-button{{font-size:19px;margin-top:16px;padding:11px 34px;border-radius:12px;border:0;background:#B128C7;color:#fff;cursor:pointer}}
-.e{{color:#ff6b6b;margin-top:12px;min-height:18px;font-size:14px}}</style></head>
+<style>body{background:#0f0f12;color:#ececf1;font-family:Segoe UI,Tahoma,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}
+.b{text-align:center}.brand{font-size:26px;font-weight:700;direction:ltr;margin-bottom:18px}.brand b{color:#B128C7}
+input{font-size:30px;width:220px;text-align:center;letter-spacing:6px;padding:12px;border-radius:12px;border:1px solid #333;background:#1f1f24;color:#fff}
+button{font-size:19px;margin-top:16px;padding:11px 34px;border-radius:12px;border:0;background:#B128C7;color:#fff;cursor:pointer}
+.e{color:#ff6b6b;margin-top:12px;min-height:18px;font-size:14px}</style></head>
 <body><div class="b"><div class="brand">Photo<b>Door</b></div><h3>اكتب رمز الدخول</h3>
 <input id="p" inputmode="numeric" autofocus><br><button onclick="go()">دخول</button><div class="e" id="e"></div></div>
-<script>function go(){{var v=document.getElementById('p').value.trim();
-fetch('api/login',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{code:v}})}})
-.then(function(r){{return r.json()}}).then(function(j){{if(j.ok)location.href='./';else document.getElementById('e').textContent='رمز غير صحيح'}})
-.catch(function(){{document.getElementById('e').textContent='تعذّر الاتصال'}})}}
-document.getElementById('p').addEventListener('keydown',function(e){{if(e.key==='Enter')go()}})</script></body></html>"""
+<script>function go(){var v=document.getElementById('p').value.trim();
+fetch('api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:v})})
+.then(function(r){return r.json()}).then(function(j){if(j.ok)location.href='./';else document.getElementById('e').textContent='رمز غير صحيح'})
+.catch(function(){document.getElementById('e').textContent='تعذّر الاتصال'})}
+document.getElementById('p').addEventListener('keydown',function(e){if(e.key==='Enter')go()})</script></body></html>"""
 
 
 DASH_HTML = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>PhotoDoor — أجهزتي</title>
-<style>:root{{--a:#B128C7}}*{{box-sizing:border-box}}
-body{{background:#0f0f12;color:#ececf1;font-family:Segoe UI,Tahoma,sans-serif;margin:0}}
-header{{padding:16px 20px;display:flex;align-items:center;gap:10px;border-bottom:1px solid #26262c}}
-.brand{{font-weight:700;font-size:22px;direction:ltr}}.brand b{{color:var(--a)}}
-#sp{{flex:1}}header button{{background:#26262c;color:#eee;border:0;padding:9px 16px;border-radius:999px;cursor:pointer;font-size:14px}}
-.wrap{{max-width:760px;margin:0 auto;padding:24px 20px 60px}}
-h2{{font-size:19px;margin:6px 2px 14px;font-weight:700}}
-.d{{display:flex;align-items:center;gap:14px;background:#1b1b20;border:1px solid #26262c;border-radius:18px;padding:16px 18px;margin-bottom:12px}}
-.dot{{width:11px;height:11px;border-radius:50%;background:#35c759;flex:none;box-shadow:0 0 0 4px rgba(53,199,89,.15)}}
-.nm{{font-size:18px;font-weight:600}}.sub{{color:#9a9aa6;font-size:13px;margin-top:2px;direction:ltr}}
-.open{{margin-inline-start:auto;background:var(--a);color:#fff;border:0;padding:11px 22px;border-radius:999px;cursor:pointer;font-size:15px;font-weight:600;text-decoration:none}}
-.empty{{text-align:center;color:#9a9aa6;padding:50px 20px;line-height:2;font-size:15px}}
-.empty b{{color:#ececf1}}</style></head>
+<style>:root{--a:#B128C7}*{box-sizing:border-box}
+body{background:#0f0f12;color:#ececf1;font-family:Segoe UI,Tahoma,sans-serif;margin:0}
+header{padding:16px 20px;display:flex;align-items:center;gap:10px;border-bottom:1px solid #26262c}
+.brand{font-weight:700;font-size:22px;direction:ltr}.brand b{color:var(--a)}
+#sp{flex:1}header button{background:#26262c;color:#eee;border:0;padding:9px 16px;border-radius:999px;cursor:pointer;font-size:14px}
+.wrap{max-width:760px;margin:0 auto;padding:24px 20px 60px}
+h2{font-size:19px;margin:6px 2px 14px;font-weight:700}
+.d{display:flex;align-items:center;gap:14px;background:#1b1b20;border:1px solid #26262c;border-radius:18px;padding:16px 18px;margin-bottom:12px}
+.dot{width:11px;height:11px;border-radius:50%;background:#35c759;flex:none;box-shadow:0 0 0 4px rgba(53,199,89,.15)}
+.nm{font-size:18px;font-weight:600}.sub{color:#9a9aa6;font-size:13px;margin-top:2px;direction:ltr}
+.open{margin-inline-start:auto;background:var(--a);color:#fff;border:0;padding:11px 22px;border-radius:999px;cursor:pointer;font-size:15px;font-weight:600;text-decoration:none}
+.empty{text-align:center;color:#9a9aa6;padding:50px 20px;line-height:2;font-size:15px}
+.empty b{color:#ececf1}</style></head>
 <body><header><span class="brand">Photo<b>Door</b></span><span id="sp"></span>
 <button onclick="location.reload()">تحديث</button></header>
 <div class="wrap"><h2>الأجهزة المتصلة الآن</h2><div id="list"></div></div>
 <script>
-function load(){{fetch('api/devices',{{cache:'no-store'}}).then(function(r){{return r.json()}}).then(function(j){{
+function load(){fetch('api/devices',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
   var L=document.getElementById('list');L.innerHTML='';
-  if(!j.devices||!j.devices.length){{L.innerHTML='<div class="empty">ما في أي آيفون متصل الآن.<br>افتح تطبيق <b>PhotoDoor</b> على الآيفون وخلّيه مفتوح،<br>ثم اضغط تحديث.</div>';return}}
-  j.devices.forEach(function(d){{
+  if(!j.devices||!j.devices.length){L.innerHTML='<div class="empty">ما في أي آيفون متصل الآن.<br>افتح تطبيق <b>PhotoDoor</b> على الآيفون وخلّيه مفتوح،<br>ثم اضغط تحديث.</div>';return}
+  j.devices.forEach(function(d){
     var row=document.createElement('div');row.className='d';
     var dot=document.createElement('span');dot.className='dot';row.appendChild(dot);
     var box=document.createElement('div');var nm=document.createElement('div');nm.className='nm';nm.textContent=d.name;
     box.appendChild(nm);row.appendChild(box);
     var a=document.createElement('a');a.className='open';a.textContent='فتح الصور';a.href='d/'+encodeURIComponent(d.id)+'/';row.appendChild(a);
     L.appendChild(row);
-  }});
-}}).catch(function(){{}})}}
+  });
+}).catch(function(){})}
 load();setInterval(load,5000);
 </script></body></html>"""
 
 
 # ------------------------------------------------------------------- handlers
 
+def _set_login(resp):
+    resp.set_cookie("pdr", login_cookie(), max_age=60 * 60 * 24 * 365,
+                    httponly=True, samesite="Lax", path="/")
+    return resp
+
+
 async def h_root(request):
     if need_login(request):
+        # One-click sign-in: /?k=<code> sets the cookie with a plain page load and lands on
+        # the dashboard. This avoids the fetch()+cookie step that ad-blockers can break.
+        k = request.query.get("k", "").strip()
+        if k and hmac.compare_digest(k, ACCESS_CODE):
+            return _set_login(web.HTTPFound("./"))
         return page(LOGIN_HTML)
     return page(DASH_HTML)
 
