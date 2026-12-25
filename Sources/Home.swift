@@ -30,7 +30,7 @@ struct AITool: Identifiable, Hashable {
     static let merge = AITool(id: "merge", title: "دمج صورتين", icon: "square.on.square", price: "من $0.01", needsPrompt: true, needsSecondImage: true,
                               placeholder: "كيف تريد الدمج؟",
                               suggestions: ["Put the person from picture 1 into the scene of picture 2", "Combine both pictures into one natural photo", "Dress the person in picture 1 with the clothes from picture 2"],
-                              models: [.editPicsart, .editBanana])
+                              models: [.editBanana, .editGrok])
 
     static let all: [AITool] = [.removeBG, .enhance, .edit, .background, .upscale, .makeup, .merge]
     static func find(_ id: String) -> AITool? { all.first { $0.id == id } }
@@ -532,7 +532,7 @@ struct SettingsScreen: View {
             ScrollView {
                 VStack(spacing: 16) {
                     lookCard
-                    Text("PhotoDoor 15.5")
+                    Text("PhotoDoor 15.6")
                         .font(.footnote)
                         .foregroundColor(Theme.sub)
                         .padding(.top, 4)

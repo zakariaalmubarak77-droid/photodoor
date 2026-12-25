@@ -20,8 +20,8 @@ struct ChatScreen: View {
     @State private var photo: UIImage? = Shot.name.hasPrefix("chat") ? Art.sample(2) : nil
     @State private var currentURL: String?
     @State private var brainDisabled = false
-    @State private var editModel: AIModel = .editPicsart
-    @State private var drawModel: AIModel = .genKlein
+    @State private var editModel: AIModel = .editBanana
+    @State private var drawModel: AIModel = .genGrok
     @State private var busy = false
     @State private var busyText = ""
     @State private var showPicker = false

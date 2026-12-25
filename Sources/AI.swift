@@ -87,16 +87,15 @@ struct AIModel: Identifiable, Hashable {
     static let removeBG = AIModel(id: "picsart-sod-v8-2", title: "Picsart", price: "$0.001")
     static let enhance = AIModel(id: "picsart-enhance", title: "Picsart", price: "$0.044")
     static let upscale = AIModel(id: "gemini-nano-banana-3", title: "Nano Banana 3", price: "$0.13", extra: ["task": "upscale", "resolution": "4K"])
-    // Uses the proven image-edit model (the dedicated "picsart-qwen-makeup" id was not valid);
-    // EditorScreen shapes the prompt into a makeup instruction.
-    static let makeup = AIModel(id: "picsart-qwen-image-edit", title: "Picsart", price: "$0.011")
+    // Makeup runs through Nano Banana 3. The owner's account rejects Picsart's qwen edit model,
+    // so it is removed from the whole app. EditorScreen shapes the prompt into a makeup instruction.
+    static let makeup = AIModel(id: "gemini-nano-banana-3", title: "Nano Banana 3", price: "$0.04")
     static let changeBG = AIModel(id: "picsart-change-bg", title: "Picsart", price: "؟")
-    static let changeBGAlt = AIModel(id: "picsart-qwen-image-edit", title: "Picsart Edit", price: "$0.01")
+    static let changeBGAlt = AIModel(id: "gemini-nano-banana-3", title: "Nano Banana 3", price: "$0.04")
 
-    static let editPicsart = AIModel(id: "picsart-qwen-image-edit", title: "Picsart Edit", price: "$0.01")
     static let editBanana = AIModel(id: "gemini-nano-banana-3", title: "Nano Banana 3", price: "$0.04")
     static let editGrok = AIModel(id: "grok-imagine-image-2.0", title: "Grok Imagine 2.0", price: "$0.07")
-    static let editors: [AIModel] = [.editPicsart, .editBanana, .editGrok]
+    static let editors: [AIModel] = [.editBanana, .editGrok]
 
     static let genKlein = AIModel(id: "picsart-flux-2-klein", title: "Flux 2 Klein", price: "$0.015")
     static let genSana = AIModel(id: "picsart-sana-sprint-v1", title: "Sana Sprint (سريع)", price: "$0.0002")
