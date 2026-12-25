@@ -103,6 +103,10 @@ struct AIModel: Identifiable, Hashable {
     static let genBanana = AIModel(id: "gemini-nano-banana-3", title: "Nano Banana 3", price: "$0.04")
     static let genGrok = AIModel(id: "grok-imagine-image-2.0", title: "Grok Imagine 2.0", price: "$0.04")
     static let generators: [AIModel] = [.genKlein, .genBanana, .genGrok, .genSana]
+
+    // The chat's conversation brain: a text LLM that remembers the whole chat and replies in words.
+    // Several providers so one that is not enabled on the account falls through to the next.
+    static let brainModels: [String] = ["gemini-2.5-flash", "gpt-4o-mini", "gpt-5.1", "claude-sonnet-5"]
 }
 
 // MARK: - Picsart API Platform client
@@ -149,6 +153,73 @@ final class PicsartClient {
         for (k, v) in model.extra { inner[k] = v }
         for (k, v) in extra { inner[k] = v }
         return try await generate(modelID: model.id, params: inner, key: key, progress: progress)
+    }
+
+    /// Upload one image and return its Picsart URL (used by the chat so the same photo can feed
+    /// both the conversation brain and the image edit without uploading twice).
+    func uploadURL(_ image: UIImage, progress: @escaping (String) -> Void = { _ in }) async throws -> String {
+        let key = KeyStore.load()
+        if key.isEmpty { throw AIError("تواصل مع المطوّر.") }
+        progress("رفع الصورة…")
+        let prepared = FX.resized(image, maxSide: 2048)
+        guard let jpeg = prepared.jpegData(compressionQuality: 0.9) else { throw AIError("تواصل مع المطوّر.") }
+        return try await upload(jpeg, key: key)
+    }
+
+    /// Edit or draw from already-uploaded image URLs (no re-upload). images empty = text-to-image.
+    func image(model: AIModel, imageURLs: [String], prompt: String?, extra: [String: String] = [:], progress: @escaping (String) -> Void) async throws -> AIResult {
+        let key = KeyStore.load()
+        if key.isEmpty { throw AIError("تواصل مع المطوّر.") }
+        var inner: [String: Any] = [:]
+        if !imageURLs.isEmpty { inner["imageUrls"] = imageURLs }
+        if let p = prompt?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
+            inner["prompt"] = p
+        }
+        for (k, v) in model.extra { inner[k] = v }
+        for (k, v) in extra { inner[k] = v }
+        return try await generate(modelID: model.id, params: inner, key: key, progress: progress)
+    }
+
+    /// The conversation brain: a text model that sees the whole chat and replies in words.
+    /// Tries each model id in order so one unavailable on the account falls through to the next.
+    func text(models: [String], prompt: String, imageURLs: [String] = [], progress: @escaping (String) -> Void = { _ in }) async throws -> String {
+        let key = KeyStore.load()
+        if key.isEmpty { throw AIError("تواصل مع المطوّر.") }
+        var inner: [String: Any] = ["prompt": prompt]
+        if !imageURLs.isEmpty { inner["imageUrls"] = imageURLs }
+        var lastError: Error = AIError("تواصل مع المطوّر.")
+        for id in models {
+            do { return try await generateText(modelID: id, params: inner, key: key, progress: progress) }
+            catch { lastError = error }
+        }
+        throw lastError
+    }
+
+    private func generateText(modelID: String, params: [String: Any], key: String, progress: @escaping (String) -> Void) async throws -> String {
+        let body: [String: Any] = ["params": ["model": modelID, "params": params]]
+        var req = URLRequest(url: URL(string: base + "/submit")!)
+        req.httpMethod = "POST"
+        req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        var json = try await send(req)
+        var taskID = Self.taskID(json)
+        var tries = 0
+        while true {
+            if let t = Self.resultText(json) { return t }
+            let status = Self.status(json)
+            if status == "FAILED" || status == "ERROR" || status == "CANCELED" || status == "CANCELLED" {
+                throw AIError("تواصل مع المطوّر.")
+            }
+            guard let id = taskID else { throw AIError("تواصل مع المطوّر.") }
+            tries += 1
+            if tries > 30 { throw AIError("تواصل مع المطوّر.") }
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            var poll = URLRequest(url: URL(string: base + "/" + id + "/result")!)
+            poll.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+            json = try await send(poll)
+            if let t = Self.taskID(json) { taskID = t }
+        }
     }
 
     private func upload(_ jpeg: Data, key: String) async throws -> String {
@@ -269,6 +340,16 @@ final class PicsartClient {
                 if let s = it["url"] as? String, let u = URL(string: s), s.hasPrefix("http") { return u }
             }
         }
+        return nil
+    }
+
+    private static func resultText(_ j: [String: Any]) -> String? {
+        let r = inner(j)
+        if let res = r["result"] as? [String: Any] {
+            if let t = res["text"] as? String, !t.isEmpty { return t }
+            if let t = res["output"] as? String, !t.isEmpty { return t }
+        }
+        if let t = r["text"] as? String, !t.isEmpty { return t }
         return nil
     }
 

@@ -18,6 +18,8 @@ struct ChatScreen: View {
     @State private var messages: [ChatMessage] = Shot.name.hasPrefix("chat") ? ChatScreen.demo : []
     @State private var input = ""
     @State private var photo: UIImage? = Shot.name.hasPrefix("chat") ? Art.sample(2) : nil
+    @State private var currentURL: String?
+    @State private var brainDisabled = false
     @State private var editModel: AIModel = .editPicsart
     @State private var drawModel: AIModel = .genKlein
     @State private var busy = false
@@ -29,8 +31,6 @@ struct ChatScreen: View {
 
     private let ideasEdit = ["Make it look like a professional studio photo", "Change the background to a sunset beach", "Turn it into a cartoon drawing", "Remove the people in the background"]
     private let ideasDraw = ["A cozy cabin in a snowy forest at night, warm lights", "Portrait of a lion wearing a suit, studio lighting", "Futuristic city at sunset, cinematic"]
-
-    private var activeModel: AIModel { photo == nil ? drawModel : editModel }
 
     /// Stand-in conversation for automated screenshots only.
     static var demo: [ChatMessage] {
@@ -68,6 +68,8 @@ struct ChatScreen: View {
                     Button {
                         messages = []
                         photo = nil
+                        currentURL = nil
+                        brainDisabled = false
                     } label: {
                         Image(systemName: "square.and.pencil")
                             .font(.system(size: 20, weight: .medium))
@@ -107,6 +109,7 @@ struct ChatScreen: View {
                     let img = await PhotoLib.loadFull(asset, maxSide: 2048)
                     if let img = img {
                         photo = img
+                        currentURL = nil
                         messages.append(ChatMessage(fromUser: true, text: "", image: img))
                     }
                 }
@@ -126,10 +129,10 @@ struct ChatScreen: View {
                 .background(Theme.accent)
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .padding(.top, 18)
-            Text("اكتب طلبك، وأنا أنفّذه")
+            Text("احكي معي، وأنا أنفّذ")
                 .font(.system(size: 22, weight: .bold))
                 .foregroundColor(Theme.text)
-            Text("أرفق صورة من زر + وقل لي شو أغيّر فيها.\nأو اكتب وصفاً بدون صورة، وأرسمها لك من الصفر.\nوبعد كل نتيجة، كمّل الطلب عليها.")
+            Text("قل لي شو بدك خطوة خطوة، وأنا أتذكّر كلامنا.\nأرفق صورة وقل «غيّر كذا»، وبعدها «وكمان كذا».\nأو اكتب وصفاً بدون صورة لأرسمها لك من الصفر.")
                 .font(.system(size: 14))
                 .foregroundColor(Theme.sub)
                 .multilineTextAlignment(.center)
@@ -306,6 +309,12 @@ struct ChatScreen: View {
 
     // MARK: actions
 
+    private struct Decision {
+        let reply: String
+        let action: String   // "edit" | "draw" | "none"
+        let imagePrompt: String
+    }
+
     private func send() {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty || busy { return }
@@ -318,29 +327,128 @@ struct ChatScreen: View {
         focused = false
         toast = ""
         messages.append(ChatMessage(fromUser: true, text: text))
-        let source = photo
-        let model = activeModel
         busy = true
-        busyText = "تجهيز…"
+        busyText = "أفكّر…"
         Task {
+            await handle(text)
+            busy = false
+        }
+    }
+
+    /// One conversation turn: ask the brain (which remembers the whole chat), show its words,
+    /// then run any image action it asked for. If the brain is unavailable, fall back to a direct edit/draw.
+    private func handle(_ text: String) async {
+        var decision: Decision?
+        if !brainDisabled {
+            await ensureURL()
             do {
-                let images: [UIImage] = source.map { [$0] } ?? []
-                let extra: [String: String] = source == nil ? ["aspectRatio": "1:1"] : [:]
-                let res = try await PicsartClient.shared.run(model: model, images: images, prompt: text, extra: extra) { t in
-                    DispatchQueue.main.async { busyText = t }
-                }
-                let cost = res.credits ?? 0
-                busy = false
-                photo = res.image
-                messages.append(ChatMessage(fromUser: false, text: "", image: res.image, cost: cost))
-                Works.shared.addSpend(cost)
-                Works.shared.add(image: res.image, title: (source == nil ? "رسم: " : "محادثة: ") + model.title, cost: cost)
-                Haptic.done()
+                let raw = try await PicsartClient.shared.text(
+                    models: AIModel.brainModels,
+                    prompt: brainPrompt(),
+                    imageURLs: currentURL.map { [$0] } ?? []
+                ) { t in DispatchQueue.main.async { busyText = t } }
+                decision = parseDecision(raw)
             } catch {
-                busy = false
-                messages.append(ChatMessage(fromUser: false, text: error.localizedDescription, isError: true))
+                brainDisabled = true   // no text model on this account: don't keep retrying this session
             }
         }
+
+        if let d = decision {
+            if !d.reply.isEmpty {
+                messages.append(ChatMessage(fromUser: false, text: d.reply))
+            }
+            switch d.action {
+            case "edit":
+                await runImage(edit: true, prompt: d.imagePrompt.isEmpty ? text : d.imagePrompt)
+            case "draw":
+                await runImage(edit: false, prompt: d.imagePrompt.isEmpty ? text : d.imagePrompt)
+            default:
+                break   // pure conversation — reply only, no image, no cost
+            }
+        } else {
+            // Brain unavailable: behave like before — edit the photo, or draw if none.
+            await runImage(edit: photo != nil, prompt: text)
+        }
+    }
+
+    private func runImage(edit: Bool, prompt: String) async {
+        busyText = "تجهيز…"
+        do {
+            let result: AIResult
+            if edit {
+                await ensureURL()
+                if let url = currentURL {
+                    result = try await PicsartClient.shared.image(model: editModel, imageURLs: [url], prompt: prompt) { t in
+                        DispatchQueue.main.async { busyText = t }
+                    }
+                } else {
+                    // Asked to edit but no photo: draw instead.
+                    result = try await PicsartClient.shared.image(model: drawModel, imageURLs: [], prompt: prompt, extra: ["aspectRatio": "1:1"]) { t in
+                        DispatchQueue.main.async { busyText = t }
+                    }
+                }
+            } else {
+                result = try await PicsartClient.shared.image(model: drawModel, imageURLs: [], prompt: prompt, extra: ["aspectRatio": "1:1"]) { t in
+                    DispatchQueue.main.async { busyText = t }
+                }
+            }
+            let cost = result.credits ?? 0
+            photo = result.image
+            currentURL = nil   // the new image will be re-uploaded when next needed
+            messages.append(ChatMessage(fromUser: false, text: "", image: result.image, cost: cost))
+            Works.shared.addSpend(cost)
+            Works.shared.add(image: result.image, title: edit ? "محادثة" : "رسم", cost: cost)
+            Haptic.done()
+        } catch {
+            messages.append(ChatMessage(fromUser: false, text: error.localizedDescription, isError: true))
+        }
+    }
+
+    /// Make sure the current photo has an uploaded URL (shared by the brain and the edit).
+    private func ensureURL() async {
+        if currentURL != nil { return }
+        guard let p = photo else { return }
+        busyText = "تحضير الصورة…"
+        currentURL = try? await PicsartClient.shared.uploadURL(p)
+    }
+
+    /// Build the brain's input: a system brief + the conversation so far (already includes the new message).
+    private func brainPrompt() -> String {
+        var lines: [String] = []
+        for m in messages.suffix(28) {
+            if m.fromUser {
+                if !m.text.isEmpty { lines.append("User: " + m.text) }
+                else if m.image != nil { lines.append("User: [attached a photo]") }
+            } else if !m.isError {
+                if !m.text.isEmpty { lines.append("Assistant: " + m.text) }
+                if m.image != nil { lines.append("Assistant: [produced an image]") }
+            }
+        }
+        let hasImg = photo != nil
+        let sys = """
+        You are a friendly photo assistant inside a mobile app. The user may write Arabic or English; always reply briefly in the user's own language. Remember the whole conversation and let each instruction build on the previous ones.
+        There is currently \(hasImg ? "a photo loaded that you can edit" : "no photo loaded").
+        Decide what to do next:
+        - action "edit": the user wants to change the current photo.
+        - action "draw": the user wants a brand-new picture made from scratch.
+        - action "none": the user is only chatting or asking, so just answer in words.
+        For "edit" or "draw", write image_prompt as ONE complete, self-contained instruction in ENGLISH describing the FULL desired result, folding in everything relevant from earlier turns. For "none", image_prompt must be "".
+        Reply with ONLY a JSON object and nothing else:
+        {"reply": "<your short reply in the user's language>", "action": "edit|draw|none", "image_prompt": "<english instruction or empty>"}
+        """
+        return sys + "\n\nConversation:\n" + lines.joined(separator: "\n") + "\n\nJSON:"
+    }
+
+    private func parseDecision(_ raw: String) -> Decision? {
+        guard let start = raw.firstIndex(of: "{"), let end = raw.lastIndex(of: "}"), start < end else { return nil }
+        let slice = String(raw[start...end])
+        guard let data = slice.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let reply = (obj["reply"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let action = ((obj["action"] as? String) ?? "none").lowercased()
+        let imagePrompt = (obj["image_prompt"] as? String) ?? (obj["imagePrompt"] as? String) ?? ""
+        if reply.isEmpty && imagePrompt.isEmpty { return nil }
+        return Decision(reply: reply, action: action, imagePrompt: imagePrompt)
     }
 
     private func save(_ image: UIImage) {

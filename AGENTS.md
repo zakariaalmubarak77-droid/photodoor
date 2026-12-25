@@ -22,7 +22,16 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   search / new / see-all sheets, settings, text-to-image screen.
 - `Sources/Library.swift` — photo library, albums, month sections, photo picker.
 - `Sources/Assets.xcassets` — app icon only.
-- `Sources/Chat.swift` — AI chat tab: type a request, it draws (no photo attached) or edits the attached photo, and each result becomes the photo for the next request.
+- `Sources/Chat.swift` — AI chat tab: a real conversation with memory (v15.5). Each turn goes to a text LLM
+  "brain" (`AIModel.brainModels`, tried in order: Gemini/GPT/Claude via Picsart's `generateText`-style
+  `PicsartClient.text(...)`) that sees the WHOLE chat, replies in the user's language, and returns JSON
+  `{reply, action: edit|draw|none, image_prompt}`. The app shows `reply`, then for edit/draw runs the image
+  model with the brain's self-contained English `image_prompt`; "none" is pure talk (no image, only the cheap
+  text call). Graceful fallback: if no text model is enabled on the account (brain throws), `brainDisabled` is
+  set and the chat reverts to the old direct behavior (edit the attached photo, or draw if none) — so the tab
+  always works. `currentURL` caches the uploaded photo URL so the brain and the edit share one upload; it is
+  cleared after each result (the new image re-uploads when next needed). `PicsartClient.uploadURL` / `.image`
+  (edit/draw from URLs, no re-upload) / `.text` are the new entry points.
 - `Sources/EditorScreen.swift` — the editor (AI, adjust, filters, crop, background, text, draw, frame).
 - `Sources/Filters.swift` — on-device image tools (Core Image, Vision).
 - `Sources/AI.swift` — Picsart API Platform client and model list with prices.
