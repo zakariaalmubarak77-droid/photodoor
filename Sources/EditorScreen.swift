@@ -1067,6 +1067,10 @@ struct EditorView: View {
     }
 
     private func callAI(_ tool: AITool, model: AIModel, prompt: String?, images: [UIImage], progress: @escaping (String) -> Void) async throws -> AIResult {
+        var prompt = prompt
+        if tool.id == "makeup", let p = prompt, !p.isEmpty {
+            prompt = "Apply this makeup look to the person's face. Keep the same identity, hairstyle, clothes, pose and background; change only the makeup: " + p
+        }
         do {
             return try await PicsartClient.shared.run(model: model, images: images, prompt: prompt, progress: progress)
         } catch {

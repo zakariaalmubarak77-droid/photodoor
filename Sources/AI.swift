@@ -87,7 +87,9 @@ struct AIModel: Identifiable, Hashable {
     static let removeBG = AIModel(id: "picsart-sod-v8-2", title: "Picsart", price: "$0.001")
     static let enhance = AIModel(id: "picsart-enhance", title: "Picsart", price: "$0.044")
     static let upscale = AIModel(id: "gemini-nano-banana-3", title: "Nano Banana 3", price: "$0.13", extra: ["task": "upscale", "resolution": "4K"])
-    static let makeup = AIModel(id: "picsart-qwen-makeup", title: "Picsart", price: "$0.011")
+    // Uses the proven image-edit model (the dedicated "picsart-qwen-makeup" id was not valid);
+    // EditorScreen shapes the prompt into a makeup instruction.
+    static let makeup = AIModel(id: "picsart-qwen-image-edit", title: "Picsart", price: "$0.011")
     static let changeBG = AIModel(id: "picsart-change-bg", title: "Picsart", price: "؟")
     static let changeBGAlt = AIModel(id: "picsart-qwen-image-edit", title: "Picsart Edit", price: "$0.01")
 
