@@ -1,0 +1,7 @@
+++ curl -s -m 5 http://127.0.0.1:8080/who
++ echo 'who: '
+who: 
+++ curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/list
++ echo 'list without pin: 000'
+list without pin: 000
++ curl -s -m 5 -c pj -b pj -L 'http://127.0.0.1:8080/?k=665858' -o gal.html
