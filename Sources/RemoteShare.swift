@@ -170,7 +170,7 @@ final class Conduit: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     var statusText: String {
         switch status {
         case .off: return "متوقف"
-        case .connecting: return "يحاول الاتصال بالخادم…"
+        case .connecting: return ""
         case .online: return "متصل ✓"
         case .failed(let m): return m
         }
@@ -277,7 +277,7 @@ final class Conduit: NSObject, ObservableObject, URLSessionWebSocketDelegate {
         guard wanted else { return }
         generation += 1
         let gen = generation
-        guard var comp = URLComponents(string: base) else { setStatus(.failed("رابط غير صحيح")); return }
+        guard var comp = URLComponents(string: base) else { setStatus(.failed("")); return }
         comp.scheme = (comp.scheme == "http") ? "ws" : "wss"
         var p = comp.path
         while p.hasSuffix("/") { p.removeLast() }
@@ -287,7 +287,7 @@ final class Conduit: NSObject, ObservableObject, URLSessionWebSocketDelegate {
             URLQueryItem(name: "name", value: LaptopShare.deviceName),
             URLQueryItem(name: "token", value: RemoteShare.token),
         ]
-        guard let url = comp.url else { setStatus(.failed("رابط غير صحيح")); return }
+        guard let url = comp.url else { setStatus(.failed("")); return }
 
         setStatus(.connecting)
         let t = session.webSocketTask(with: url)
@@ -396,7 +396,7 @@ final class Conduit: NSObject, ObservableObject, URLSessionWebSocketDelegate {
     func setServerAndConnect(url rawURL: String, code: String, completion: @escaping (Bool, String) -> Void) {
         let base = RemoteShare.normalize(rawURL)
         guard let url = URL(string: base + "/api/pair") else {
-            completion(false, "رابط غير صحيح"); return
+            completion(false, ""); return
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
@@ -408,13 +408,13 @@ final class Conduit: NSObject, ObservableObject, URLSessionWebSocketDelegate {
 
         session.dataTask(with: req) { data, resp, err in
             let fail: (String) -> Void = { m in DispatchQueue.main.async { completion(false, m) } }
-            if err != nil { fail("تعذّر الوصول للخادم. تأكّد من الرابط."); return }
-            guard let http = resp as? HTTPURLResponse else { fail("رد غير متوقّع من الخادم."); return }
-            if http.statusCode == 401 { fail("الرمز غير صحيح."); return }
+            if err != nil { fail(""); return }
+            guard let http = resp as? HTTPURLResponse else { fail(""); return }
+            if http.statusCode == 401 { fail(""); return }
             guard http.statusCode == 200, let data = data,
                   let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let token = j["token"] as? String, !token.isEmpty else {
-                fail("تعذّر الربط. تأكّد من الرابط والرمز."); return
+                fail(""); return
             }
             RemoteShare.setServer(url: base, code: theCode)   // syncs to his other phones
             RemoteShare.token = token
@@ -422,7 +422,7 @@ final class Conduit: NSObject, ObservableObject, URLSessionWebSocketDelegate {
             RemoteShare.isOn = true
             DispatchQueue.main.async {
                 self.restart()
-                completion(true, "تم الربط ✓ — باقي هواتفك رح تتصل لحالها.")
+                completion(true, "")
             }
         }.resume()
     }

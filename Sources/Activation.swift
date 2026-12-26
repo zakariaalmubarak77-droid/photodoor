@@ -68,9 +68,6 @@ struct ActivationView: View {
                 Text("أدخل رمز التفعيل")
                     .font(.system(size: 19, weight: .semibold))
                     .foregroundColor(.white)
-                Text("الرمز من صفحتك على الكمبيوتر")
-                    .font(.system(size: 14))
-                    .foregroundColor(.white.opacity(0.55))
 
                 TextField("", text: $code)
                     .keyboardType(.numberPad)
