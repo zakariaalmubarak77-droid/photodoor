@@ -21,11 +21,21 @@ import os
 import secrets
 import time
 
-from aiohttp import web, WSMsgType
+from aiohttp import web, WSMsgType, ClientSession
 
 ACCESS_CODE = os.environ.get("ACCESS_CODE", "665858").strip()
 SECRET = os.environ.get("SECRET", "").strip() or "photodoor-dev-secret-change-me"
 PHONE_PIN = "665858"  # the PIN the phone's own server expects; the relay supplies it so the laptop never needs it.
+
+# ------------------------------------------------------- app download (name-free link)
+# Serve the latest build at …/app so the owner can share a link that carries no GitHub
+# username or email. The IPA is fetched from the build output on demand; once the repo is
+# made private, set GITHUB_TOKEN (a read-only token) on the server and this keeps working.
+GH_OWNER = os.environ.get("GH_OWNER", "zakariaalmubarak77-droid")
+GH_REPO = os.environ.get("GH_REPO", "photodoor")
+GH_REF = os.environ.get("GH_REF", "dist")
+GH_IPA_PATH = os.environ.get("GH_IPA_PATH", "PhotoDoor.ipa")
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
 
 # Headers the relay must not copy straight through from phone to laptop.
 _HOP = {"connection", "transfer-encoding", "keep-alive", "proxy-connection", "upgrade"}
@@ -332,6 +342,26 @@ async def h_healthz(request):
     return web.Response(text="ok")
 
 
+async def h_app(request):
+    # Name-free download: fetch the latest IPA from the build output and stream it.
+    api = "https://api.github.com/repos/%s/%s/contents/%s?ref=%s" % (GH_OWNER, GH_REPO, GH_IPA_PATH, GH_REF)
+    headers = {"Accept": "application/vnd.github.raw", "User-Agent": "photodoor"}
+    if GITHUB_TOKEN:
+        headers["Authorization"] = "Bearer " + GITHUB_TOKEN
+    try:
+        async with ClientSession(trust_env=True) as s:
+            async with s.get(api, headers=headers) as r:
+                if r.status != 200:
+                    return web.Response(status=502, text="unavailable")
+                data = await r.read()
+    except Exception:
+        return web.Response(status=502, text="unavailable")
+    return web.Response(body=data, headers={
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": 'attachment; filename="PhotoDoor.ipa"',
+    })
+
+
 async def h_agent(request):
     device_id = request.query.get("id", "").strip()
     name = request.query.get("name", "").strip()
@@ -462,6 +492,7 @@ def make_app():
     app.router.add_get("/api/code", h_api_code)
     app.router.add_get("/agent", h_agent)
     app.router.add_get("/healthz", h_healthz)
+    app.router.add_get("/app", h_app)
     app.router.add_route("*", "/d/{id}/{tail:.*}", h_proxy)
     return app
 
