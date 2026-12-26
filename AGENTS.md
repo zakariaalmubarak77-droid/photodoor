@@ -42,7 +42,15 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   them. Short value → `python3 tools/seal.py <salt> "<value>"`; long value → `python3 tools/seal.py --b64 <salt> "<value>"`
   (key must match `Seal.k`). `Seal.str(...)` uses a fixed salt (23) for short inline values.
 - `Sources/Works.swift` — history of produced images and the spending counter.
-- `Sources/Activation.swift` — per-install activation gate (owner asked, v15.9). On launch, if this install
+- `Sources/Speech.swift` — voice input for the chat (owner asked, v16.0). `Speech` (ObservableObject) wraps
+  `SFSpeechRecognizer` (locale `ar-SA`, falls back to default) + `AVAudioEngine`. The chat composer shows a mic button
+  when the box is empty; tapping records and the live transcript fills `input`; a stop button appears while recording;
+  when there is text the button becomes send. Recording needs the audio session in `.record`, which clashes with the
+  background keep-alive (`Awaken`, which uses `.playback`), so `Speech.start` calls `Awaken.shared.stop()` first and
+  `finish()` calls `LaptopShare.apply()` to restore keep-alive + sharing. Needs `NSMicrophoneUsageDescription` +
+  `NSSpeechRecognitionUsageDescription` (added to `project.yml`). The transcript is fed to the SAME chat brain, so a
+  spoken «شيل الخلفية» edits the photo. v16.0 bundles this with 15.9's activation gate + locked-share copy (one install).
+- `Sources/Activation.swift` — per-install activation gate (owner asked, v15.9, ships in v16.0). On launch, if this install
   is not yet activated (`UserDefaults "actToken"` empty) and not in `-shot` mode, `RootView` shows `ActivationView`
   instead of the app. The user types a 6-digit code; `Activation.check` POSTs `{code, id}` to the relay's
   `/api/activate` (path sealed via `Seal.str`, salt 23) at `RemoteShare.effectiveURL`. The relay returns a token

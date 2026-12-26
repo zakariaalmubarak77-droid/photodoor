@@ -12,13 +12,15 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: PhotoDoor
-        CFBundleShortVersionString: "15.9"
-        CFBundleVersion: "24"
+        CFBundleShortVersionString: "16.0"
+        CFBundleVersion: "25"
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         NSPhotoLibraryUsageDescription: "PhotoDoor edits your photos."
         NSCameraUsageDescription: "PhotoDoor takes a photo so you can edit it."
         NSPhotoLibraryAddUsageDescription: "PhotoDoor saves edited photos as new photos."
+        NSMicrophoneUsageDescription: "PhotoDoor uses the mic so you can describe edits by voice."
+        NSSpeechRecognitionUsageDescription: "PhotoDoor turns your spoken words into text to edit your photos."
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIRequiresFullScreen: false
     settings:

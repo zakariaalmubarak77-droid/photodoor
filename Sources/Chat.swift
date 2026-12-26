@@ -27,6 +27,7 @@ struct ChatScreen: View {
     @State private var showPicker = false
     @State private var share: ShareItem?
     @State private var toast = ""
+    @StateObject private var speech = Speech()
     @FocusState private var focused: Bool
 
     private let ideasEdit = ["Make it look like a professional studio photo", "Change the background to a sunset beach", "Turn it into a cartoon drawing", "Remove the people in the background"]
@@ -116,6 +117,9 @@ struct ChatScreen: View {
             }
         }
         .sheet(item: $share) { s in ShareSheet(items: [s.url]) }
+        .onChange(of: speech.recording) { rec in
+            if !rec && toast.hasPrefix("أسمعك") { toast = "" }
+        }
     }
 
     // MARK: pieces
@@ -287,16 +291,38 @@ struct ChatScreen: View {
                     .background(Theme.tile)
                     .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .foregroundColor(Theme.text)
-                Button { send() } label: {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(width: 44, height: 44)
-                        .background(canSend ? Theme.accent : Theme.sub.opacity(0.5))
-                        .clipShape(Circle())
+                if speech.recording {
+                    Button { speech.stop() } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Color.red)
+                            .clipShape(Circle())
+                    }
+                    .accessibilityLabel("إيقاف التسجيل")
+                } else if canSend {
+                    Button { send() } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Theme.accent)
+                            .clipShape(Circle())
+                    }
+                    .accessibilityLabel("إرسال")
+                } else {
+                    Button { toggleMic() } label: {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 44, height: 44)
+                            .background(busy ? Theme.sub.opacity(0.5) : Theme.accent)
+                            .clipShape(Circle())
+                    }
+                    .disabled(busy)
+                    .accessibilityLabel("إدخال صوتي")
                 }
-                .disabled(!canSend)
-                .accessibilityLabel("إرسال")
             }
         }
         .padding(.horizontal, Theme.pad)
@@ -333,6 +359,15 @@ struct ChatScreen: View {
             await handle(text)
             busy = false
         }
+    }
+
+    /// Start or stop voice input. While recording, the live transcript fills the chat box; the
+    /// user reviews it and taps send (so a half-heard phrase is never sent on its own).
+    private func toggleMic() {
+        if speech.recording { speech.stop(); return }
+        focused = false
+        toast = "أسمعك… احكِ الآن"
+        speech.start(text: { t in input = t }, error: { m in toast = m })
     }
 
     /// One conversation turn: ask the brain (which remembers the whole chat), show its words,
