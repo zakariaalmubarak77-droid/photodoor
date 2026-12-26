@@ -58,7 +58,7 @@ final class Model: ObservableObject {
                 }
             }
         }
-        PhotoServer.shared.onRequest = { [weak self] in
+        Hub.shared.onRequest = { [weak self] in
             DispatchQueue.main.async { self?.hits += 1 }
         }
         LaptopShare.prepareName()
@@ -104,17 +104,17 @@ enum LaptopShare {
         if Shot.active {
             // The workflow tests the laptop page against the real server with drawn stand-in photos.
             if ProcessInfo.processInfo.arguments.contains("-servertest") {
-                PhotoServer.shared.testMode = true
-                PhotoServer.shared.start()
+                Hub.shared.testMode = true
+                Hub.shared.start()
             }
             return
         }
         // Home Wi-Fi sharing (the local listener).
-        if isOn { PhotoServer.shared.start() } else { PhotoServer.shared.stop() }
+        if isOn { Hub.shared.start() } else { Hub.shared.stop() }
         // Internet sharing (the relay), independent of the Wi-Fi toggle.
-        if RemoteShare.isOn { RelayAgent.shared.start() } else { RelayAgent.shared.stop() }
+        if RemoteShare.isOn { Conduit.shared.start() } else { Conduit.shared.stop() }
         // Keep the app awake in the background while either way of sharing is on.
-        if isOn || RemoteShare.isOn { KeepAlive.shared.start() } else { KeepAlive.shared.stop() }
+        if isOn || RemoteShare.isOn { Awaken.shared.start() } else { Awaken.shared.stop() }
     }
 }
 

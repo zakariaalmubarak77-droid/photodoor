@@ -12,7 +12,7 @@ protocol Conn: AnyObject {
 }
 
 /// The local Wi-Fi path: a plain TCP connection.
-final class NWConn: Conn {
+final class LocalConn: Conn {
     private let c: NWConnection
     init(_ c: NWConnection) { self.c = c }
     func send(_ data: Data, done: @escaping (Bool) -> Void) {
@@ -21,13 +21,13 @@ final class NWConn: Conn {
     func cancel() { c.cancel() }
 }
 
-final class PhotoServer {
-    static let shared = PhotoServer()
+final class Hub {
+    static let shared = Hub()
     let port: UInt16 = 8080
     var onRequest: (() -> Void)?
 
     private var listener: NWListener?
-    private let queue = DispatchQueue(label: "photodoor.server", attributes: .concurrent)
+    private let queue = DispatchQueue(label: "q.d", attributes: .concurrent)
     private let lock = NSLock()
     private var fetchCache: [String: PHFetchResult<PHAsset>] = [:]
     private var pending: [String: [(Bool) -> Void]] = [:]
@@ -103,14 +103,14 @@ final class PhotoServer {
             if let d = data { buf.append(d) }
             if let r = buf.range(of: Data("\r\n\r\n".utf8)) {
                 let head = String(decoding: buf.subdata(in: buf.startIndex..<r.lowerBound), as: UTF8.self)
-                let need = PhotoServer.contentLength(head)
+                let need = Hub.contentLength(head)
                 let have = buf.distance(from: r.upperBound, to: buf.endIndex)
                 if need > 0 && have < need && need <= 4_000_000 && !isComplete && error == nil {
                     self.read(c, buf)
                     return
                 }
                 let body = need > 0 ? buf.subdata(in: r.upperBound..<buf.index(r.upperBound, offsetBy: min(need, have))) : Data()
-                self.handle(NWConn(c), head, body)
+                self.handle(LocalConn(c), head, body)
             } else if isComplete || error != nil || buf.count > 65536 {
                 c.cancel()
             } else {
@@ -183,7 +183,7 @@ final class PhotoServer {
         // Requests coming through the relay carry this marker (the relay sets it, strips any
         // client-supplied copy, and only forwards after the laptop signed in). So they are
         // already authorised and the browser never needs the phone's PIN.
-        let viaRelay = headers["x-pd-relay"] == "1"
+        let viaRelay = headers[Seal.str("IgyUlABybCXhpA==")] == "1"
         let cookie = headers["cookie"] ?? ""
         let authed = viaRelay || cookie.contains("pd=\(pin)")
         if !authed {
@@ -223,7 +223,7 @@ final class PhotoServer {
             // Over the relay, hide the Wi-Fi device scanner (the relay dashboard picks the phone).
             var html = Web.gallery
             if viaRelay {
-                html = html.replacingOccurrences(of: "<body>", with: "<body><script>window.PD_RELAY=1</script>")
+                html = html.replacingOccurrences(of: "<body>", with: Seal.str("ZkOLlFQ+NTrjr9OIatYb84TVGzfz4N2GYuhmKddlrTZVMqeiJFCdVw=="))
             }
             send(c, type: "text/html; charset=utf-8", body: Data(html.utf8))
         case "/zip":
@@ -366,7 +366,7 @@ final class PhotoServer {
 
     private func image(_ c: Conn, _ query: [String: String], size: CGFloat, fill: Bool, quality: CGFloat) {
         if testMode, let id = query["id"], id.hasPrefix("mock-") {
-            let img = PhotoServer.mockImage(id, size: fill ? CGSize(width: size, height: size) : CGSize(width: size * 0.75, height: size))
+            let img = Hub.mockImage(id, size: fill ? CGSize(width: size, height: size) : CGSize(width: size * 0.75, height: size))
             send(c, type: "image/jpeg", body: img.jpegData(compressionQuality: quality) ?? Data())
             return
         }
@@ -424,7 +424,7 @@ final class PhotoServer {
             let n = Int(id.dropFirst(5)) ?? 0
             let name = String(format: "IMG_%04d.JPG", n)
             let url = cacheDir.appendingPathComponent(id + ".jpg")
-            let data = PhotoServer.mockImage(id, size: CGSize(width: 1200, height: 1600)).jpegData(compressionQuality: 0.85) ?? Data()
+            let data = Hub.mockImage(id, size: CGSize(width: 1200, height: 1600)).jpegData(compressionQuality: 0.85) ?? Data()
             try? data.write(to: url)
             completion(url, name, Date().addingTimeInterval(Double(-n * 86400 * 3)), true)
             return
@@ -493,7 +493,7 @@ final class PhotoServer {
     // MARK: ZIP of the chosen photos
 
     private func runZip(_ c: Conn, ids: [String]) {
-        let z = ZipStream(c)
+        let z = Packer(c)
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
         df.dateFormat = "yyyy-MM-dd_HH-mm"
@@ -503,7 +503,7 @@ final class PhotoServer {
         }
     }
 
-    private func zipNext(_ c: Conn, _ z: ZipStream, _ ids: [String], _ i: Int) {
+    private func zipNext(_ c: Conn, _ z: Packer, _ ids: [String], _ i: Int) {
         if i >= ids.count {
             let finish = { z.finish { _ in c.cancel() } }
             if z.failed.isEmpty {

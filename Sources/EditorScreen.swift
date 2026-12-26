@@ -1072,11 +1072,11 @@ struct EditorView: View {
             prompt = "Apply this makeup look to the person's face. Keep the same identity, hairstyle, clothes, pose and background; change only the makeup: " + p
         }
         do {
-            return try await PicsartClient.shared.run(model: model, images: images, prompt: prompt, progress: progress)
+            return try await Engine.shared.run(model: model, images: images, prompt: prompt, progress: progress)
         } catch {
             if tool.id == "bg", let p = prompt {
                 let alt = "Replace the background with: " + p + ". Keep the main subject exactly unchanged."
-                return try await PicsartClient.shared.run(model: .changeBGAlt, images: images, prompt: alt, progress: progress)
+                return try await Engine.shared.run(model: .changeBGAlt, images: images, prompt: alt, progress: progress)
             }
             throw error
         }

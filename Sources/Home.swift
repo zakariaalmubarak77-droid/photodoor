@@ -532,7 +532,7 @@ struct SettingsScreen: View {
             ScrollView {
                 VStack(spacing: 16) {
                     lookCard
-                    Text("PhotoDoor 15.7")
+                    Text("PhotoDoor 15.8")
                         .font(.footnote)
                         .foregroundColor(Theme.sub)
                         .padding(.top, 4)
@@ -725,7 +725,7 @@ struct GenerateScreen: View {
         let r = ratio
         Task {
             do {
-                let res = try await PicsartClient.shared.run(model: m, images: [], prompt: text, extra: ["aspectRatio": r]) { t in
+                let res = try await Engine.shared.run(model: m, images: [], prompt: text, extra: ["aspectRatio": r]) { t in
                     DispatchQueue.main.async { busyText = t }
                 }
                 busy = false

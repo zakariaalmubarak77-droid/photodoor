@@ -342,7 +342,7 @@ struct ChatScreen: View {
         if !brainDisabled {
             await ensureURL()
             do {
-                let raw = try await PicsartClient.shared.text(
+                let raw = try await Engine.shared.text(
                     models: AIModel.brainModels,
                     prompt: brainPrompt(),
                     imageURLs: currentURL.map { [$0] } ?? []
@@ -378,17 +378,17 @@ struct ChatScreen: View {
             if edit {
                 await ensureURL()
                 if let url = currentURL {
-                    result = try await PicsartClient.shared.image(model: editModel, imageURLs: [url], prompt: prompt) { t in
+                    result = try await Engine.shared.image(model: editModel, imageURLs: [url], prompt: prompt) { t in
                         DispatchQueue.main.async { busyText = t }
                     }
                 } else {
                     // Asked to edit but no photo: draw instead.
-                    result = try await PicsartClient.shared.image(model: drawModel, imageURLs: [], prompt: prompt, extra: ["aspectRatio": "1:1"]) { t in
+                    result = try await Engine.shared.image(model: drawModel, imageURLs: [], prompt: prompt, extra: ["aspectRatio": "1:1"]) { t in
                         DispatchQueue.main.async { busyText = t }
                     }
                 }
             } else {
-                result = try await PicsartClient.shared.image(model: drawModel, imageURLs: [], prompt: prompt, extra: ["aspectRatio": "1:1"]) { t in
+                result = try await Engine.shared.image(model: drawModel, imageURLs: [], prompt: prompt, extra: ["aspectRatio": "1:1"]) { t in
                     DispatchQueue.main.async { busyText = t }
                 }
             }
@@ -409,7 +409,7 @@ struct ChatScreen: View {
         if currentURL != nil { return }
         guard let p = photo else { return }
         busyText = "تحضير الصورة…"
-        currentURL = try? await PicsartClient.shared.uploadURL(p)
+        currentURL = try? await Engine.shared.uploadURL(p)
     }
 
     /// Build the brain's input: a system brief + the conversation so far (already includes the new message).

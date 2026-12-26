@@ -58,12 +58,12 @@ jobs:
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$APP"
-          xcrun simctl privacy "$UDID" grant all com.zakaria.photodoor || true
-          xcrun simctl privacy "$UDID" grant photos com.zakaria.photodoor || true
+          xcrun simctl privacy "$UDID" grant all com.pixelstudio.photodoor || true
+          xcrun simctl privacy "$UDID" grant photos com.pixelstudio.photodoor || true
           mkdir shots
           for s in chat picker-ai editor-filters home home-2 home-3 home-ai home-draw works library albums picker multipick collage generate settings remote new search catalog catalog-bg editor-ai editor-effects editor-background editor-draw start-effect:CIComicEffect canvas home-dark home-draw-dark collage-dark new-dark catalog-bg-dark; do
-            xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
-            xcrun simctl launch "$UDID" com.zakaria.photodoor -shot $s
+            xcrun simctl terminate "$UDID" com.pixelstudio.photodoor || true
+            xcrun simctl launch "$UDID" com.pixelstudio.photodoor -shot $s
             sleep 6
             xcrun simctl io "$UDID" screenshot "shots/${s//:/-}.png"
           done
@@ -79,8 +79,8 @@ jobs:
           test -d "$APP"
           UDID=$(xcrun simctl list devices booted -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; c=[x for v in d.values() for x in v]; print(c[0]['udid'] if c else '')")
           xcrun simctl install "$UDID" "$APP"
-          xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
-          xcrun simctl launch "$UDID" com.zakaria.photodoor -shot settings -servertest
+          xcrun simctl terminate "$UDID" com.pixelstudio.photodoor || true
+          xcrun simctl launch "$UDID" com.pixelstudio.photodoor -shot settings -servertest
           sleep 6
           B=http://127.0.0.1:8080
           T=shots/photodoor-test.txt
@@ -110,7 +110,7 @@ jobs:
           if [ -x "$CH" ]; then
             "$CH" --headless=new --disable-gpu --no-first-run --window-size=1400,900 --virtual-time-budget=8000 --screenshot="$PWD/shots/photodoor-laptop.png" "$B/?k=665858" || true
           fi
-          xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
+          xcrun simctl terminate "$UDID" com.pixelstudio.photodoor || true
       - name: ZaCam screenshots on the simulator
         continue-on-error: true
         timeout-minutes: 15

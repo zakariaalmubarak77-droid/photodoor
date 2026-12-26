@@ -84,28 +84,38 @@ struct AIModel: Identifiable, Hashable {
     let price: String
     var extra: [String: String] = [:]
 
-    static let removeBG = AIModel(id: "picsart-sod-v8-2", title: "Picsart", price: "$0.001")
-    static let enhance = AIModel(id: "picsart-enhance", title: "Picsart", price: "$0.044")
-    static let upscale = AIModel(id: "gemini-nano-banana-3", title: "Nano Banana 3", price: "$0.13", extra: ["task": "upscale", "resolution": "4K"])
+    // Model identifiers, service host and the "Picsart" label, scrambled so the app file names no provider.
+    static let mSod = Seal.str("KkiHg0xyfWTzst7VaNBBqA==")
+    static let mEnhance = Seal.str("KkiHg0xyfWTls9KZcIsJ")
+    static let mBanana = Seal.str("PUSJmUNpJCfhs9XVfIkC+4TQWXM=")
+    static let mChangeBG = Seal.str("KkiHg0xyfWTjtduWeY1B+I0=")
+    static let mGrok = Seal.str("PVOLmwBpZCjntNSdM4EB+43UWXLzgA==")
+    static let mKlein = Seal.str("KkiHg0xyfWTmsc+AM9pB8YbUHS4=")
+    static let mSana = Seal.str("KkiHg0xyfWTzvNSZM5sc6IPfAG2rgQ==")
+    static let tPicsart = Seal.str("CkiHg0xyfQ==")
+
+    static let removeBG = AIModel(id: Self.mSod, title: Self.tPicsart, price: "$0.001")
+    static let enhance = AIModel(id: Self.mEnhance, title: Self.tPicsart, price: "$0.044")
+    static let upscale = AIModel(id: Self.mBanana, title: "Nano Banana 3", price: "$0.13", extra: ["task": "upscale", "resolution": "4K"])
     // Makeup runs through Nano Banana 3. The owner's account rejects Picsart's qwen edit model,
     // so it is removed from the whole app. EditorScreen shapes the prompt into a makeup instruction.
-    static let makeup = AIModel(id: "gemini-nano-banana-3", title: "Nano Banana 3", price: "$0.04")
-    static let changeBG = AIModel(id: "picsart-change-bg", title: "Picsart", price: "؟")
-    static let changeBGAlt = AIModel(id: "gemini-nano-banana-3", title: "Nano Banana 3", price: "$0.04")
+    static let makeup = AIModel(id: Self.mBanana, title: "Nano Banana 3", price: "$0.04")
+    static let changeBG = AIModel(id: Self.mChangeBG, title: Self.tPicsart, price: "؟")
+    static let changeBGAlt = AIModel(id: Self.mBanana, title: "Nano Banana 3", price: "$0.04")
 
-    static let editBanana = AIModel(id: "gemini-nano-banana-3", title: "Nano Banana 3", price: "$0.04")
-    static let editGrok = AIModel(id: "grok-imagine-image-2.0", title: "Grok Imagine 2.0", price: "$0.07")
+    static let editBanana = AIModel(id: Self.mBanana, title: "Nano Banana 3", price: "$0.04")
+    static let editGrok = AIModel(id: Self.mGrok, title: "Grok Imagine 2.0", price: "$0.07")
     static let editors: [AIModel] = [.editBanana, .editGrok]
 
-    static let genKlein = AIModel(id: "picsart-flux-2-klein", title: "Flux 2 Klein", price: "$0.015")
-    static let genSana = AIModel(id: "picsart-sana-sprint-v1", title: "Sana Sprint (سريع)", price: "$0.0002")
-    static let genBanana = AIModel(id: "gemini-nano-banana-3", title: "Nano Banana 3", price: "$0.04")
-    static let genGrok = AIModel(id: "grok-imagine-image-2.0", title: "Grok Imagine 2.0", price: "$0.04")
+    static let genKlein = AIModel(id: Self.mKlein, title: "Flux 2 Klein", price: "$0.015")
+    static let genSana = AIModel(id: Self.mSana, title: "Sana Sprint (سريع)", price: "$0.0002")
+    static let genBanana = AIModel(id: Self.mBanana, title: "Nano Banana 3", price: "$0.04")
+    static let genGrok = AIModel(id: Self.mGrok, title: "Grok Imagine 2.0", price: "$0.04")
     static let generators: [AIModel] = [.genKlein, .genBanana, .genGrok, .genSana]
 
     // The chat's conversation brain: a text LLM that remembers the whole chat and replies in words.
     // Several providers so one that is not enabled on the account falls through to the next.
-    static let brainModels: [String] = ["gemini-2.5-flash", "gpt-4o-mini", "gpt-5.1", "claude-sonnet-5"]
+    static let brainModels: [String] = [Seal.str("PUSJmUNpJHuu6Jeecokf8g=="), Seal.str("PVGQ3RlvJCTps9M="), Seal.str("PVGQ3RguOA=="), Seal.str("OU2FhUllJDrvs9SdasVZ")]
 }
 
 // MARK: - Picsart API Platform client
@@ -115,9 +125,9 @@ struct AIModel: Identifiable, Hashable {
 //   Authorization: Bearer <key>
 // Local photos are first sent to Picsart's own file host, which returns a link.
 
-final class PicsartClient {
-    static let shared = PicsartClient()
-    private let base = "https://api.picsart.com/workflows/v1/models"
+final class Engine {
+    static let shared = Engine()
+    private let base = Seal.str("MlWQgF46JmbhrdPWboEP6YvDAG6+3/T2R8JYA+g0830JbrLhYk2GDcVR6Q==")
     private let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 120
@@ -223,7 +233,7 @@ final class PicsartClient {
 
     private func upload(_ jpeg: Data, key: String) async throws -> String {
         let boundary = "pd-" + UUID().uuidString
-        var req = URLRequest(url: URL(string: "https://upload.picsart.com/v2/files")!)
+        var req = URLRequest(url: URL(string: Seal.str("MlWQgF46Jmb1rdaXf4xC6oPSByGvxLe6X8AFHrx3+mMWJLc="))!)
         req.httpMethod = "POST"
         req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         req.setValue("multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")

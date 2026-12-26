@@ -5,7 +5,7 @@ import SwiftUI
 // "صوري خارج البيت": reach this phone's photos from anywhere, through a tiny relay the owner
 // hosts for free (see Remote/relay). The phone keeps ONE outgoing WebSocket to the relay; the
 // relay forwards each laptop request over it, and this file hands the request to the very same
-// PhotoServer handler the home-Wi-Fi server uses, then streams the reply back.
+// Hub handler the home-Wi-Fi server uses, then streams the reply back.
 //
 // The owner wants to ONLY install the app on each phone — no settings to type. So:
 //   * The server address + access code are baked in as defaults, and also kept in the iCloud
@@ -139,15 +139,15 @@ enum RemoteShare {
     }
 }
 
-enum RelayStatus: Equatable {
+enum LinkState: Equatable {
     case off, connecting, online, failed(String)
 }
 
 /// The persistent WebSocket client. One shared instance; it pairs and reconnects on its own.
-final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate {
-    static let shared = RelayAgent()
+final class Conduit: NSObject, ObservableObject, URLSessionWebSocketDelegate {
+    static let shared = Conduit()
 
-    @Published var status: RelayStatus = .off
+    @Published var status: LinkState = .off
 
     private var session: URLSession!
     private var task: URLSessionWebSocketTask?
@@ -156,8 +156,8 @@ final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate 
     private var backoff: TimeInterval = 1
     private var live = Set<UInt32>()
     private let liveLock = NSLock()
-    private let ctl = DispatchQueue(label: "photodoor.relay.ctl")
-    private let work = DispatchQueue(label: "photodoor.relay.work", attributes: .concurrent)
+    private let ctl = DispatchQueue(label: "q.b")
+    private let work = DispatchQueue(label: "q.c", attributes: .concurrent)
 
     private override init() {
         super.init()
@@ -176,7 +176,7 @@ final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate 
         }
     }
 
-    private func setStatus(_ s: RelayStatus) {
+    private func setStatus(_ s: LinkState) {
         DispatchQueue.main.async { if self.status != s { self.status = s } }
     }
 
@@ -354,8 +354,8 @@ final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate 
             let head = String(decoding: b[headStart..<headEnd], as: UTF8.self)
             let body = Data(b[headEnd...])
             liveLock.lock(); live.insert(reqid); liveLock.unlock()
-            let conn = RelayConn(reqid: reqid, agent: self, gen: gen)
-            work.async { PhotoServer.shared.handleRelay(head, body, conn) }
+            let conn = HubConn(reqid: reqid, agent: self, gen: gen)
+            work.async { Hub.shared.handleRelay(head, body, conn) }
         case 0x58: // 'X' cancel
             liveLock.lock(); live.remove(reqid); liveLock.unlock()
         default:
@@ -363,7 +363,7 @@ final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate 
         }
     }
 
-    // MARK: frames out (called by RelayConn, possibly from many requests at once)
+    // MARK: frames out (called by HubConn, possibly from many requests at once)
 
     func sendData(_ reqid: UInt32, _ gen: Int, _ payload: Data, done: @escaping (Bool) -> Void) {
         liveLock.lock(); let ok = live.contains(reqid); liveLock.unlock()
@@ -429,13 +429,13 @@ final class RelayAgent: NSObject, ObservableObject, URLSessionWebSocketDelegate 
 }
 
 /// One laptop request, flowing back to the relay as DATA frames and ending with an END frame.
-/// It is a `Conn`, so PhotoServer streams into it exactly as it would into a TCP socket.
-final class RelayConn: Conn {
+/// It is a `Conn`, so Hub streams into it exactly as it would into a TCP socket.
+final class HubConn: Conn {
     private let reqid: UInt32
-    private weak var agent: RelayAgent?
+    private weak var agent: Conduit?
     private let gen: Int
 
-    init(reqid: UInt32, agent: RelayAgent, gen: Int) {
+    init(reqid: UInt32, agent: Conduit, gen: Int) {
         self.reqid = reqid
         self.agent = agent
         self.gen = gen

@@ -39,9 +39,9 @@ extension Data {
 
 /// Streams a ZIP file (stored, not compressed: photos and videos are already compressed) over one HTTP connection,
 /// so the laptop gets all chosen photos as a single download. Uses ZIP64 only where a file or the archive passes 4 GB.
-final class ZipStream {
+final class Packer {
     private let c: Conn
-    private let q = DispatchQueue(label: "photodoor.zip")
+    private let q = DispatchQueue(label: "q.a")
     private var offset: UInt64 = 0
     private var central = Data()
     private var count: UInt64 = 0
@@ -111,7 +111,7 @@ final class ZipStream {
             let sz = size.uint64Value
             let big = sz >= 0xFFFF_FFFF
             let local = self.offset
-            let (t, d) = ZipStream.dos(date)
+            let (t, d) = Packer.dos(date)
             var extra = Data()
             if big { extra.le16(1); extra.le16(16); extra.le64(sz); extra.le64(sz) }
             var h = Data()
