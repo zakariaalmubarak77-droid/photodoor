@@ -127,6 +127,9 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 - The bundle id was `com.zakaria.photodoor`; changed to `com.pixelstudio.photodoor` in v15.8 (owner asked) to drop his
   name from Info.plist. This is a NEW app identity, so the Picsart key (iCloud Keychain) must be entered once from the
   laptop after installing 15.8, and each phone re-pairs itself. ZaCam's bundle id is still `com.zakaria.zacam`.
+- v15.8 also drops `NSLocalNetworkUsageDescription` from PhotoDoor's Info.plist (owner asked) so the file no longer
+  advertises local-network use. The phone's Wi-Fi server is a plain inbound listener (no Bonjour), so it should still
+  work; REMOTE access (relay) is unaffected regardless. If home-Wi-Fi laptop access ever breaks, add the key back.
 - The GitHub repository must be PRIVATE (it holds the plain values in AGENTS.md, render.yaml, Remote/ and history).
   Private repos get limited free macOS build minutes (~18 min per build), so group changes into few versions.
 - Check after a build: unzip the IPA from `dist` and run `strings` on `Payload/PhotoDoor.app/PhotoDoor`; it must not

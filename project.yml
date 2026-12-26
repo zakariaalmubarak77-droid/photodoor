@@ -19,7 +19,6 @@ targets:
         NSPhotoLibraryUsageDescription: "PhotoDoor edits your photos."
         NSCameraUsageDescription: "PhotoDoor takes a photo so you can edit it."
         NSPhotoLibraryAddUsageDescription: "PhotoDoor saves edited photos as new photos."
-        NSLocalNetworkUsageDescription: "PhotoDoor uses the local network."
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIRequiresFullScreen: false
     settings:
