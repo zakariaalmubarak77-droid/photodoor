@@ -35,6 +35,9 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 - `Sources/EditorScreen.swift` — the editor (AI, adjust, filters, crop, background, text, draw, frame).
 - `Sources/Filters.swift` — on-device image tools (Core Image, Vision).
 - `Sources/AI.swift` — Picsart API Platform client and model list with prices.
+- `Sources/Seal.swift` — values that must not be readable in the app file (relay URL, relay code, Wi-Fi PIN,
+  Keychain service names). Stored as scrambled bytes and unscrambled at runtime, so `strings` or an AI reading the
+  IPA finds none of them. Change one with `python3 tools/seal.py <salt> "<value>"` (key must match `Seal.k`).
 - `Sources/Works.swift` — history of produced images and the spending counter.
 - `Sources/Server.swift`, `Web.swift`, `KeepAlive.swift` — a small HTTP server on port 8080 that lets the owner's
   own laptop browse the phone's photos over home Wi-Fi (PIN 665858). On from the first launch (`LaptopShare`), with a
@@ -105,6 +108,18 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   see `EditorView.loadImage`. Other codes (`camera`, `collage`, `catalog:<section>`, `canvas:<backdrop>[:WxH]`) are handled in `AppState.launch`.
 - Filters and effects replace each other (`applyLook` in the editor keeps the photo as it was before any filter); they must never stack.
 - Ready backgrounds (`Backdrop` in `Filters.swift`), effects (`FX.effects`) and the collage maker (`FX.collage`) run on the phone, free.
+
+## Privacy of the app file (owner asked, v15.7)
+- If someone gets `PhotoDoor.ipa` and unpacks it (or hands it to an AI), it must not reveal the owner's name, the
+  relay server or any code. So: NEVER put the relay URL, the codes/PINs, the owner's name or the Keychain service names
+  as plain string literals in `Sources/` — read them from `Seal`. Info.plist texts stay neutral (no laptop/relay words).
+  The Release build strips all symbols (project.yml `configs: Release`). The Picsart key is never in the app (Keychain).
+- The bundle id still contains the owner's name (`com.zakaria.photodoor`); changing it makes a new app and the Picsart
+  key must be entered again from the laptop, so it was kept on purpose. Only change it if the owner asks.
+- The GitHub repository must be PRIVATE (it holds the plain values in AGENTS.md, render.yaml, Remote/ and history).
+  Private repos get limited free macOS build minutes (~18 min per build), so group changes into few versions.
+- Check after a build: unzip the IPA from `dist` and run `strings` on `Payload/PhotoDoor.app/PhotoDoor`; it must not
+  contain the relay host, the code, or the owner's name.
 
 ## Rules
 - Keep Arabic text and RTL layout. Month names: يناير … ديسمبر.

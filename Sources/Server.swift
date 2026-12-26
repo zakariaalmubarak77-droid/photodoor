@@ -32,7 +32,7 @@ final class PhotoServer {
     private var fetchCache: [String: PHFetchResult<PHAsset>] = [:]
     private var pending: [String: [(Bool) -> Void]] = [:]
 
-    let pin: String = "665858"
+    let pin: String = Seal.wifiPin
 
     /// Automatic tests on the simulator: drawn stand-in photos instead of the library (no photo access there).
     var testMode = false

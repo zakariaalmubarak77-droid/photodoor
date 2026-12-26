@@ -22,8 +22,8 @@ enum RemoteShare {
     // Baked-in defaults, so a fresh install works with nothing typed — as long as the owner's
     // relay is deployed at this address. If Render gives a different address, he types it once on
     // any one phone and the iCloud Keychain carries it to the rest.
-    static let bakedURL = "https://photodoor-relay-6a8c21.onrender.com"
-    static let bakedCode = "665858"
+    static let bakedURL = Seal.relayURL
+    static let bakedCode = Seal.relayCode
 
     // Local, per-device (not synced): this phone's identity, its token, and which server it paired with.
     static let tokenKey = "relayToken"
@@ -32,7 +32,7 @@ enum RemoteShare {
     static let onKey = "relayOn"
 
     // iCloud-synced (Keychain), so the server address + code follow all the owner's phones.
-    private static let kcService = "com.zakaria.photodoor.relay"
+    private static let kcService = Seal.relayService
 
     static var token: String {
         get { UserDefaults.standard.string(forKey: tokenKey) ?? "" }

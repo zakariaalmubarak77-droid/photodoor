@@ -7,7 +7,7 @@ import Security
 // so he never has to type it again. An old phone-only key is migrated to the synced one automatically.
 
 enum KeyStore {
-    private static let service = "com.zakaria.photodoor.picsart"
+    private static let service = Seal.keyService
     private static let account = "apikey"
 
     private static func read(synced: Bool) -> String {
