@@ -43,6 +43,36 @@ def login_cookie() -> str:
     return _sign("login:v1")
 
 
+# ------------------------------------------------------- activation codes
+# A short 6-digit code the owner reads off his laptop page and gives to whoever installs the app.
+# It is a rolling code bucketed to ACT_WINDOW seconds; the server accepts the current and the
+# previous bucket, so a code stays usable for roughly three minutes. No code list is stored, and
+# nothing about this lives in the app — the phone just POSTs the typed code here to be checked.
+
+ACT_WINDOW = 120  # seconds each code is bucketed to (valid ~2–4 min from when it is read)
+
+
+def _act_code(bucket: int) -> str:
+    mac = hmac.new(SECRET.encode(), ("activate:%d" % bucket).encode(), hashlib.sha256).hexdigest()
+    return "%06d" % (int(mac[:8], 16) % 1000000)
+
+
+def current_act_code() -> str:
+    return _act_code(int(time.time()) // ACT_WINDOW)
+
+
+def act_valid(code: str) -> bool:
+    code = (code or "").strip()
+    if len(code) != 6 or not code.isdigit():
+        return False
+    now_b = int(time.time()) // ACT_WINDOW
+    return any(hmac.compare_digest(code, _act_code(b)) for b in (now_b, now_b - 1))
+
+
+def act_token(device_id: str) -> str:
+    return _sign("act:" + device_id)
+
+
 # ---------------------------------------------------------------- live agents
 
 class Agent:
@@ -171,6 +201,7 @@ h2{font-size:19px;margin:6px 2px 14px;font-weight:700}
 .empty{text-align:center;color:#9a9aa6;padding:50px 20px;line-height:2;font-size:15px}
 .empty b{color:#ececf1}</style></head>
 <body><header><span class="brand">Photo<b>Door</b></span><span id="sp"></span>
+<a href="code" style="background:#26262c;color:#eee;text-decoration:none;padding:9px 16px;border-radius:999px;font-size:14px">🔑 كود التفعيل</a>
 <button onclick="location.reload()">تحديث</button></header>
 <div class="wrap"><h2>الأجهزة المتصلة الآن</h2><div id="list"></div></div>
 <script>
@@ -187,6 +218,28 @@ function load(){fetch('api/devices',{cache:'no-store'}).then(function(r){return 
   });
 }).catch(function(){})}
 load();setInterval(load,5000);
+</script></body></html>"""
+
+
+CODE_HTML = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>PhotoDoor — كود التفعيل</title>
+<style>body{background:#0f0f12;color:#ececf1;font-family:Segoe UI,Tahoma,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
+.b{text-align:center;padding:24px}.brand{font-size:24px;font-weight:700;direction:ltr;margin-bottom:8px}.brand b{color:#B128C7}
+h3{font-weight:600;color:#cfcfd6;margin:6px 0 20px}
+.code{font-size:60px;font-weight:800;letter-spacing:10px;direction:ltr;color:#fff;background:#1b1b20;border:1px solid #26262c;border-radius:18px;padding:18px 10px;min-width:260px}
+.t{color:#9a9aa6;margin-top:16px;font-size:15px}.hint{color:#7a7a86;margin-top:22px;font-size:14px;line-height:1.9;max-width:330px}
+a{color:#B128C7}</style></head>
+<body><div class="b"><div class="brand">Photo<b>Door</b></div><h3>كود التفعيل</h3>
+<div class="code" id="c">——————</div>
+<div class="t" id="t"></div>
+<div class="hint">افتح تطبيق PhotoDoor على الجهاز الجديد، واكتب هذا الكود في شاشة التفعيل.<br>الكود يتغيّر كل بضع دقائق لحمايتك.</div>
+<div class="t"><a href="./">رجوع للأجهزة</a></div></div>
+<script>
+var left=0;
+function paint(){var t=document.getElementById('t');if(left>0){t.textContent='صالح لمدة '+left+' ثانية';left--}else{load()}}
+function load(){fetch('api/code',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+if(j.code){document.getElementById('c').textContent=j.code;left=j.expires_in||120}}).catch(function(){})}
+load();setInterval(paint,1000);
 </script></body></html>"""
 
 
@@ -244,6 +297,35 @@ async def h_pair(request):
     if not device_id or len(device_id) > 64:
         device_id = secrets.token_hex(8)
     return web.json_response({"ok": True, "id": device_id, "token": device_token(device_id)})
+
+
+async def h_activate(request):
+    """Called by a phone's lock screen to check a short activation code."""
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    if not act_valid(str(data.get("code", ""))):
+        return web.json_response({"ok": False}, status=401)
+    device_id = str(data.get("id", "")).strip()
+    if not device_id or len(device_id) > 64:
+        device_id = secrets.token_hex(8)
+    return web.json_response({"ok": True, "token": act_token(device_id)})
+
+
+async def h_code_page(request):
+    if need_login(request):
+        raise web.HTTPFound("/")
+    return page(CODE_HTML)
+
+
+async def h_api_code(request):
+    if need_login(request):
+        return web.json_response({"ok": False}, status=403)
+    now = int(time.time())
+    remain = ACT_WINDOW * 2 - (now % ACT_WINDOW)  # the shown code is valid through the next bucket too
+    return web.json_response({"code": current_act_code(), "expires_in": remain},
+                             headers={"Cache-Control": "no-store"})
 
 
 async def h_healthz(request):
@@ -375,6 +457,9 @@ def make_app():
     app.router.add_post("/api/login", h_login)
     app.router.add_get("/api/devices", h_devices)
     app.router.add_post("/api/pair", h_pair)
+    app.router.add_post("/api/activate", h_activate)
+    app.router.add_get("/code", h_code_page)
+    app.router.add_get("/api/code", h_api_code)
     app.router.add_get("/agent", h_agent)
     app.router.add_get("/healthz", h_healthz)
     app.router.add_route("*", "/d/{id}/{tail:.*}", h_proxy)

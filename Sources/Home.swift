@@ -532,7 +532,7 @@ struct SettingsScreen: View {
             ScrollView {
                 VStack(spacing: 16) {
                     lookCard
-                    Text("PhotoDoor 15.8")
+                    Text("PhotoDoor 15.9")
                         .font(.footnote)
                         .foregroundColor(Theme.sub)
                         .padding(.top, 4)

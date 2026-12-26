@@ -225,6 +225,7 @@ struct RootView: View {
     @StateObject private var app = AppState()
     @Environment(\.scenePhase) private var phase
     @AppStorage("appearance") private var appearance = 0
+    @State private var active = Shot.active || Activation.isActive
 
     private var scheme: ColorScheme? {
         if Shot.active { return Shot.dark ? .dark : .light }
@@ -232,6 +233,16 @@ struct RootView: View {
     }
 
     var body: some View {
+        Group {
+            if active {
+                mainBody
+            } else {
+                ActivationView(onDone: { active = true })
+            }
+        }
+    }
+
+    private var mainBody: some View {
         ZStack {
             Theme.bg.ignoresSafeArea()
             HomeScreen().shown(app.tab == 0)

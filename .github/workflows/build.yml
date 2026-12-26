@@ -37,6 +37,17 @@ jobs:
           mkdir zc && mkdir zc/Payload
           cp -R build/Build/Products/Release-iphoneos/ZaCam.app zc/Payload/
           (cd zc && zip -qry ../ZaCam.ipa Payload)
+      - name: Locked copy for sharing
+        env:
+          IPA_PW: ${{ secrets.IPA_PW }}
+        run: |
+          if [ -n "$IPA_PW" ]; then
+            rm -f PhotoDoor-locked.zip
+            zip -q -P "$IPA_PW" PhotoDoor-locked.zip PhotoDoor.ipa
+            echo "made PhotoDoor-locked.zip (password-protected)"
+          else
+            echo "no IPA_PW secret set; skipping the locked copy"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -137,7 +148,7 @@ jobs:
           ls -la shots | grep zacam
       - name: Publish IPA to dist branch
         run: |
-          mkdir dist && cp PhotoDoor.ipa dist/ && (cp ZaCam.ipa dist/ 2>/dev/null || true) && (cp -R shots dist/ 2>/dev/null || true) && cd dist
+          mkdir dist && cp PhotoDoor.ipa dist/ && (cp PhotoDoor-locked.zip dist/ 2>/dev/null || true) && (cp ZaCam.ipa dist/ 2>/dev/null || true) && (cp -R shots dist/ 2>/dev/null || true) && cd dist
           git init -q -b dist
           git config user.name "build"
           git config user.email "build@users.noreply.github.com"

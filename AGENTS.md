@@ -42,6 +42,14 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   them. Short value → `python3 tools/seal.py <salt> "<value>"`; long value → `python3 tools/seal.py --b64 <salt> "<value>"`
   (key must match `Seal.k`). `Seal.str(...)` uses a fixed salt (23) for short inline values.
 - `Sources/Works.swift` — history of produced images and the spending counter.
+- `Sources/Activation.swift` — per-install activation gate (owner asked, v15.9). On launch, if this install
+  is not yet activated (`UserDefaults "actToken"` empty) and not in `-shot` mode, `RootView` shows `ActivationView`
+  instead of the app. The user types a 6-digit code; `Activation.check` POSTs `{code, id}` to the relay's
+  `/api/activate` (path sealed via `Seal.str`, salt 23) at `RemoteShare.effectiveURL`. The relay returns a token
+  which is stored; the gate opens. NO code, secret, or valid-code list is in the app — the relay alone decides, so
+  unpacking the IPA reveals nothing that would let anyone activate it. Per device (UserDefaults, so each fresh install
+  re-asks). The code is a rolling value the owner reads off his laptop page (`/code`), valid ~3 min. `-shot`/`-servertest`
+  always bypass the gate so CI screenshots and the laptop test still run.
 - `Sources/Server.swift`, `Web.swift`, `Awaken.swift` — a small HTTP server on port 8080 that lets the owner's
   own laptop browse the phone's photos over home Wi-Fi (PIN 665858). On from the first launch (`LaptopShare`), with a
   switch in Settings. Request handling talks to a `Conn` protocol (not NWConnection directly), so the exact same
@@ -64,6 +72,11 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 - `Remote/relay/` — the relay server (Python/aiohttp), its `requirements.txt`, and `test_relay.py` (a no-Mac
   end-to-end tunnel test with a mock phone agent). `render.yaml` at the repo root deploys it free on Render;
   `Remote/تشغيل-الخادم.md` is the owner's one-time setup guide. The relay keeps no photos and no database.
+  Activation (v15.9): the relay also mints the app's activation codes, reusing its existing `SECRET` (no new env var).
+  `/api/activate` (POST `{code, id}`) checks a rolling 6-digit code (`_act_code`, bucketed to `ACT_WINDOW`=120s, current
+  and previous bucket accepted, so ~2–4 min of life) and returns a device token. `/code` is a small page (behind the
+  same laptop login) that shows the current code with a countdown via `/api/code`; the dashboard header links to it
+  («🔑 كود التفعيل»). Codes are never stored and never shipped in the app.
 - NEVER add Bonjour (`NWListener.service`, `NWBrowser`, `NSBonjourServices`): that is what makes iOS
   ask for local-network access, and the owner wants only the photo question. A plain listener needs no permission.
   The laptop page (`Web.gallery`) has tabs all / photos / videos / hidden, and a device menu: the browser scans the
@@ -130,6 +143,16 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 - v15.8 also drops `NSLocalNetworkUsageDescription` from PhotoDoor's Info.plist (owner asked) so the file no longer
   advertises local-network use. The phone's Wi-Fi server is a plain inbound listener (no Bonjour), so it should still
   work; REMOTE access (relay) is unaffected regardless. If home-Wi-Fi laptop access ever breaks, add the key back.
+- v15.9 (owner asked) adds two protections against someone handing the file to an AI: (1) an in-app activation gate
+  (`Sources/Activation.swift`, above) so a leaked/forwarded IPA will not RUN without a short code the owner issues;
+  (2) an optional password-locked distribution copy. The `build.yml` "Locked copy" step makes `PhotoDoor-locked.zip`
+  with `zip -P "$IPA_PW"` ONLY if the repo has an `IPA_PW` Actions secret (else it is skipped, build unaffected); it is
+  published to `dist` next to the plain `PhotoDoor.ipa`. The plain IPA is for the owner's own installs (repo private);
+  the locked zip is what he shares — without the password it is an opaque blob (standard-zip/ZipCrypto, openable by iOS
+  Files and desktop unzip with the password; it blocks a casual AI read, not a determined cracker — but the IPA is clean
+  anyway). HONEST LIMIT restated: neither hides what the app DOES at runtime, and anyone the owner gives BOTH the zip
+  password AND an activation code to ends up with the open, running app. To change the lock password, change the `IPA_PW`
+  secret; it is never in the repo.
 - The GitHub repository must be PRIVATE (it holds the plain values in AGENTS.md, render.yaml, Remote/ and history).
   Private repos get limited free macOS build minutes (~18 min per build), so group changes into few versions.
 - Check after a build: unzip the IPA from `dist` and run `strings` on `Payload/PhotoDoor.app/PhotoDoor`; it must not
