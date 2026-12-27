@@ -1027,7 +1027,7 @@ struct EditorView: View {
     private func tapAI(_ tool: AITool) {
         if busy || current == nil { return }
         if KeyStore.load().isEmpty {
-            fail("أضف كود Picsart أولاً: الإعدادات ← كود Picsart.")
+            fail("تواصل مع المطوّر.")
             return
         }
         if tool.needsPrompt {
@@ -1067,12 +1067,16 @@ struct EditorView: View {
     }
 
     private func callAI(_ tool: AITool, model: AIModel, prompt: String?, images: [UIImage], progress: @escaping (String) -> Void) async throws -> AIResult {
+        var prompt = prompt
+        if tool.id == "makeup", let p = prompt, !p.isEmpty {
+            prompt = "Apply this makeup look to the person's face. Keep the same identity, hairstyle, clothes, pose and background; change only the makeup: " + p
+        }
         do {
-            return try await PicsartClient.shared.run(model: model, images: images, prompt: prompt, progress: progress)
+            return try await Engine.shared.run(model: model, images: images, prompt: prompt, progress: progress)
         } catch {
             if tool.id == "bg", let p = prompt {
                 let alt = "Replace the background with: " + p + ". Keep the main subject exactly unchanged."
-                return try await PicsartClient.shared.run(model: .changeBGAlt, images: images, prompt: alt, progress: progress)
+                return try await Engine.shared.run(model: .changeBGAlt, images: images, prompt: alt, progress: progress)
             }
             throw error
         }

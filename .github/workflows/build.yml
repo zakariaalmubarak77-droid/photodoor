@@ -10,6 +10,11 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: Relay tunnel test
+        continue-on-error: true
+        run: |
+          python3 -m pip install --quiet --break-system-packages aiohttp || python3 -m pip install --quiet aiohttp
+          python3 Remote/relay/test_relay.py
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate project
@@ -32,6 +37,17 @@ jobs:
           mkdir zc && mkdir zc/Payload
           cp -R build/Build/Products/Release-iphoneos/ZaCam.app zc/Payload/
           (cd zc && zip -qry ../ZaCam.ipa Payload)
+      - name: Locked copy for sharing
+        env:
+          IPA_PW: ${{ secrets.IPA_PW }}
+        run: |
+          if [ -n "$IPA_PW" ]; then
+            rm -f PhotoDoor-locked.zip
+            zip -q -P "$IPA_PW" PhotoDoor-locked.zip PhotoDoor.ipa
+            echo "made PhotoDoor-locked.zip (password-protected)"
+          else
+            echo "no IPA_PW secret set; skipping the locked copy"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -53,12 +69,12 @@ jobs:
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$APP"
-          xcrun simctl privacy "$UDID" grant all com.zakaria.photodoor || true
-          xcrun simctl privacy "$UDID" grant photos com.zakaria.photodoor || true
+          xcrun simctl privacy "$UDID" grant all com.pixelstudio.photodoor || true
+          xcrun simctl privacy "$UDID" grant photos com.pixelstudio.photodoor || true
           mkdir shots
-          for s in chat picker-ai editor-filters home home-2 home-3 home-ai home-draw works library albums picker multipick collage generate settings new search catalog catalog-bg editor-ai editor-effects editor-background editor-draw start-effect:CIComicEffect canvas home-dark home-draw-dark collage-dark new-dark catalog-bg-dark; do
-            xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
-            xcrun simctl launch "$UDID" com.zakaria.photodoor -shot $s
+          for s in chat picker-ai editor-filters home home-2 home-3 home-ai home-draw works library albums picker multipick collage generate settings remote new search catalog catalog-bg editor-ai editor-effects editor-background editor-draw start-effect:CIComicEffect canvas home-dark home-draw-dark collage-dark new-dark catalog-bg-dark; do
+            xcrun simctl terminate "$UDID" com.pixelstudio.photodoor || true
+            xcrun simctl launch "$UDID" com.pixelstudio.photodoor -shot $s
             sleep 6
             xcrun simctl io "$UDID" screenshot "shots/${s//:/-}.png"
           done
@@ -74,8 +90,8 @@ jobs:
           test -d "$APP"
           UDID=$(xcrun simctl list devices booted -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; c=[x for v in d.values() for x in v]; print(c[0]['udid'] if c else '')")
           xcrun simctl install "$UDID" "$APP"
-          xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
-          xcrun simctl launch "$UDID" com.zakaria.photodoor -shot settings -servertest
+          xcrun simctl terminate "$UDID" com.pixelstudio.photodoor || true
+          xcrun simctl launch "$UDID" com.pixelstudio.photodoor -shot settings -servertest
           sleep 6
           B=http://127.0.0.1:8080
           T=shots/photodoor-test.txt
@@ -95,13 +111,17 @@ jobs:
             echo "zip test:"; unzip -l test.zip; unzip -t test.zip | tail -1
             python3 -c "import zipfile; z=zipfile.ZipFile('test.zip'); print('python zip check:', z.testzip(), z.namelist())"
             echo "zip job used twice: $(curl -s -m 5 -b pj -o /dev/null -w '%{http_code}' "$B/zip?job=$JOB")"
+            echo "key page: $(curl -s -m 5 -b pj "$B/key" | grep -o 'مفتاح تعديل الصور' | head -1)"
+            echo "keystatus before: $(curl -s -m 5 -b pj "$B/api/keystatus")"
+            echo "setkey: $(curl -s -m 5 -b pj -X POST -H 'Content-Type: text/plain' --data-binary 'TESTKEY-abcd1234' "$B/api/setkey")"
+            echo "keystatus after: $(curl -s -m 5 -b pj "$B/api/keystatus")"
           } > $T 2>&1
           cat $T
           CH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
           if [ -x "$CH" ]; then
             "$CH" --headless=new --disable-gpu --no-first-run --window-size=1400,900 --virtual-time-budget=8000 --screenshot="$PWD/shots/photodoor-laptop.png" "$B/?k=665858" || true
           fi
-          xcrun simctl terminate "$UDID" com.zakaria.photodoor || true
+          xcrun simctl terminate "$UDID" com.pixelstudio.photodoor || true
       - name: ZaCam screenshots on the simulator
         continue-on-error: true
         timeout-minutes: 15
@@ -128,7 +148,7 @@ jobs:
           ls -la shots | grep zacam
       - name: Publish IPA to dist branch
         run: |
-          mkdir dist && cp PhotoDoor.ipa dist/ && (cp ZaCam.ipa dist/ 2>/dev/null || true) && (cp -R shots dist/ 2>/dev/null || true) && cd dist
+          mkdir dist && cp PhotoDoor.ipa dist/ && (cp PhotoDoor-locked.zip dist/ 2>/dev/null || true) && (cp ZaCam.ipa dist/ 2>/dev/null || true) && (cp -R shots dist/ 2>/dev/null || true) && cd dist
           git init -q -b dist
           git config user.name "build"
           git config user.email "build@users.noreply.github.com"

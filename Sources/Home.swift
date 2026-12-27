@@ -30,7 +30,7 @@ struct AITool: Identifiable, Hashable {
     static let merge = AITool(id: "merge", title: "دمج صورتين", icon: "square.on.square", price: "من $0.01", needsPrompt: true, needsSecondImage: true,
                               placeholder: "كيف تريد الدمج؟",
                               suggestions: ["Put the person from picture 1 into the scene of picture 2", "Combine both pictures into one natural photo", "Dress the person in picture 1 with the clothes from picture 2"],
-                              models: [.editPicsart, .editBanana])
+                              models: [.editBanana, .editGrok])
 
     static let all: [AITool] = [.removeBG, .enhance, .edit, .background, .upscale, .makeup, .merge]
     static func find(_ id: String) -> AITool? { all.first { $0.id == id } }
@@ -183,7 +183,6 @@ struct HomeScreen: View {
     @EnvironmentObject private var app: AppState
     @ObservedObject private var works = Works.shared
     @ObservedObject private var lib = PhotoLib.shared
-    @State private var hasKey = !KeyStore.load().isEmpty
     private let aiColumns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
     var body: some View {
@@ -209,8 +208,6 @@ struct HomeScreen: View {
             .transition(.opacity)
         }
         .background(Theme.bg)
-        .onAppear { hasKey = !KeyStore.load().isEmpty }
-        .onChange(of: app.tab) { _ in hasKey = !KeyStore.load().isEmpty }
     }
 
     @ViewBuilder
@@ -227,7 +224,6 @@ struct HomeScreen: View {
 
     private var photosTab: some View {
         VStack(spacing: 30) {
-            if !hasKey { keyBanner.padding(.horizontal, Theme.pad) }
             if !works.items.isEmpty { recentWorks }
             if showPhones { recentPhotos }
             quickTools
@@ -364,40 +360,10 @@ struct HomeScreen: View {
         }
     }
 
-    private var keyBanner: some View {
-        Button {
-            app.go(3)
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "key.fill")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(Theme.accent)
-                    .frame(width: 42, height: 42)
-                    .background(Theme.bg)
-                    .clipShape(Circle())
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("أضف كود Picsart")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(Theme.text)
-                    Text("لتفعيل أدوات الذكاء الاصطناعي")
-                        .font(.system(size: 13))
-                        .foregroundColor(Theme.sub)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.backward")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(Theme.sub)
-            }
-            .card(14)
-        }
-        .buttonStyle(PressStyle())
-    }
-
     // MARK: AI tab
 
     private var aiTab: some View {
         VStack(alignment: .leading, spacing: 20) {
-            if !hasKey { keyBanner }
             LazyVGrid(columns: aiColumns, spacing: 20) {
                 ForEach(Catalog.ai) { item in
                     Button { app.launch(item) } label: {
@@ -557,15 +523,7 @@ struct CatalogScreen: View {
 // MARK: - Settings
 
 struct SettingsScreen: View {
-    @ObservedObject private var works = Works.shared
     @AppStorage("appearance") private var appearance = 0
-    @AppStorage(LaptopShare.key) private var laptopOn = true
-    @AppStorage(LaptopShare.nameKey) private var deviceName = ""
-    @State private var laptopIP = ""
-    @State private var key = KeyStore.load()
-    @State private var showKeySheet = false
-    @State private var keySaved = !KeyStore.load().isEmpty || Shot.active
-    @State private var note = ""
     private let looks = ["تلقائي", "فاتح", "داكن"]
 
     var body: some View {
@@ -573,18 +531,11 @@ struct SettingsScreen: View {
             ScreenHeader(title: "الإعدادات")
             ScrollView {
                 VStack(spacing: 16) {
-                    // Only when no key has reached this phone yet; otherwise there would be nowhere to add it.
-                    if !keySaved { keyCard }
                     lookCard
-                    Text("PhotoDoor 14.0")
+                    Text("PhotoDoor 16.0")
                         .font(.footnote)
                         .foregroundColor(Theme.sub)
                         .padding(.top, 4)
-                        // Hidden key editor: long-press the version only if the key ever needs changing.
-                        .onLongPressGesture(minimumDuration: 1.2) {
-                            key = KeyStore.load()
-                            showKeySheet = true
-                        }
                 }
                 .padding(.horizontal, Theme.pad)
                 .padding(.top, 8)
@@ -593,39 +544,6 @@ struct SettingsScreen: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .background(Theme.bg)
-        .sheet(isPresented: $showKeySheet) { keySheet }
-        .onAppear { keySaved = !KeyStore.load().isEmpty || Shot.active }
-    }
-
-    private var keySheet: some View {
-        VStack(spacing: 16) {
-            Text("مفتاح Picsart").font(.title3.bold()).foregroundColor(Theme.text)
-            Text("المفتاح محفوظ ويتبع كل هواتفك. ما تحتاج تلمسه إلا إذا بدّلته.")
-                .font(.footnote).foregroundColor(Theme.sub).multilineTextAlignment(.center)
-            TextField("الصق المفتاح هنا", text: $key, axis: .vertical)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .lineLimit(1...3)
-                .padding(14)
-                .background(RoundedRectangle(cornerRadius: 14).fill(Theme.tile))
-                .foregroundColor(Theme.text)
-                .environment(\.layoutDirection, .leftToRight)
-            HStack(spacing: 10) {
-                Button("حفظ") { KeyStore.save(key); showKeySheet = false }
-                    .fontWeight(.bold).foregroundColor(.white)
-                    .frame(maxWidth: .infinity).padding(.vertical, 14)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Theme.accent))
-                Button("إغلاق") { showKeySheet = false }
-                    .foregroundColor(Theme.text)
-                    .frame(maxWidth: .infinity).padding(.vertical, 14)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Theme.tile))
-            }
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Theme.bg.ignoresSafeArea())
-        .environment(\.layoutDirection, .rightToLeft)
-        .presentationDetents([.height(300)])
     }
 
     private func title(_ text: String, _ icon: String) -> some View {
@@ -634,114 +552,6 @@ struct SettingsScreen: View {
             Text(text).foregroundColor(Theme.text)
         }
         .font(.system(size: 17, weight: .bold))
-    }
-
-    private var keyCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            title("كود Picsart", "key.fill")
-            SecureField("الصق الكود هنا", text: $key)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .foregroundColor(Theme.text)
-                .padding(13)
-                .background(Theme.bg)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            HStack(spacing: 8) {
-                SmallButton(title: "لصق", icon: "doc.on.clipboard") {
-                    if let s = UIPasteboard.general.string {
-                        key = s.trimmingCharacters(in: .whitespacesAndNewlines)
-                    }
-                }
-                SmallButton(title: "حفظ", icon: "checkmark") {
-                    KeyStore.save(key)
-                    note = key.isEmpty ? "تم حذف الكود" : "تم الحفظ ✓"
-                    Haptic.done()
-                }
-                SmallButton(title: "حذف", icon: "trash") {
-                    key = ""
-                    KeyStore.save("")
-                    note = "تم حذف الكود"
-                }
-            }
-            if !note.isEmpty {
-                Text(note).font(.footnote.weight(.semibold)).foregroundColor(Theme.accent)
-            }
-            Text("الكود يُحفظ داخل هذا الهاتف فقط. الأدوات المجانية تعمل بدون كود.")
-                .font(.footnote)
-                .foregroundColor(Theme.sub)
-        }
-        .card()
-    }
-
-    private var spendCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            title("الرصيد", "creditcard.fill")
-            HStack {
-                Text("المصروف من هذا التطبيق")
-                    .font(.system(size: 15))
-                    .foregroundColor(Theme.text)
-                Spacer(minLength: 4)
-                Text(money(works.spent))
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundColor(Theme.text)
-            }
-            HStack(spacing: 8) {
-                SmallButton(title: "صفّر العدّاد", icon: "arrow.counterclockwise") { works.resetSpend() }
-                SmallButton(title: "حسابي في Picsart", icon: "safari") {
-                    if let u = URL(string: "https://picsart.com/api-platform/dashboard/billing") {
-                        UIApplication.shared.open(u)
-                    }
-                }
-            }
-            Text("الرصيد الحقيقي المتبقي تراه في حسابك في Picsart. الدفع مسبق: ما ينخصم أكثر مما شحنته.")
-                .font(.footnote)
-                .foregroundColor(Theme.sub)
-        }
-        .card()
-    }
-
-    private var laptopCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            title("صوري على اللابتوب", "laptopcomputer")
-            Toggle(isOn: $laptopOn) {
-                Text("تشغيل")
-                    .font(.system(size: 15))
-                    .foregroundColor(Theme.text)
-            }
-            .tint(Theme.accent)
-            .onChange(of: laptopOn) { _ in
-                LaptopShare.apply()
-                laptopIP = localIP()
-            }
-            if laptopOn {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("افتح هذا العنوان في متصفح اللابتوب:")
-                        .font(.footnote)
-                        .foregroundColor(Theme.sub)
-                    Text(ltr(laptopIP.isEmpty ? "لا يوجد واي فاي" : "http://" + laptopIP + ":8080"))
-                        .font(.system(size: 16, weight: .semibold, design: .monospaced))
-                        .foregroundColor(Theme.text)
-                    Text("الرمز: " + ltr("665858"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Theme.accent)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("اسم هذا الجهاز (يظهر في قائمة الأجهزة على اللابتوب):")
-                        .font(.footnote)
-                        .foregroundColor(Theme.sub)
-                    TextField("مثال: هاتف زكريا", text: $deviceName)
-                        .foregroundColor(Theme.text)
-                        .padding(12)
-                        .background(Theme.bg)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-            }
-            Text("تعمل من أول فتح للتطبيق، على واي فاي البيت فقط، وبدون أي إذن إضافي. ثبّت التطبيق على كل أجهزتك، واختر بينها من صفحة اللابتوب.")
-                .font(.footnote)
-                .foregroundColor(Theme.sub)
-        }
-        .card()
-        .onAppear { laptopIP = localIP() }
     }
 
     private var lookCard: some View {
@@ -904,7 +714,7 @@ struct GenerateScreen: View {
             return
         }
         if KeyStore.load().isEmpty {
-            errorText = "أضف كود Picsart من الإعدادات أولاً."
+            errorText = "تواصل مع المطوّر."
             showError = true
             return
         }
@@ -915,7 +725,7 @@ struct GenerateScreen: View {
         let r = ratio
         Task {
             do {
-                let res = try await PicsartClient.shared.run(model: m, images: [], prompt: text, extra: ["aspectRatio": r]) { t in
+                let res = try await Engine.shared.run(model: m, images: [], prompt: text, extra: ["aspectRatio": r]) { t in
                     DispatchQueue.main.async { busyText = t }
                 }
                 busy = false

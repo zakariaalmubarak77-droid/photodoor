@@ -58,7 +58,7 @@ final class Model: ObservableObject {
                 }
             }
         }
-        PhotoServer.shared.onRequest = { [weak self] in
+        Hub.shared.onRequest = { [weak self] in
             DispatchQueue.main.async { self?.hits += 1 }
         }
         LaptopShare.prepareName()
@@ -104,18 +104,17 @@ enum LaptopShare {
         if Shot.active {
             // The workflow tests the laptop page against the real server with drawn stand-in photos.
             if ProcessInfo.processInfo.arguments.contains("-servertest") {
-                PhotoServer.shared.testMode = true
-                PhotoServer.shared.start()
+                Hub.shared.testMode = true
+                Hub.shared.start()
             }
             return
         }
-        if isOn {
-            PhotoServer.shared.start()
-            KeepAlive.shared.start()
-        } else {
-            PhotoServer.shared.stop()
-            KeepAlive.shared.stop()
-        }
+        // Home Wi-Fi sharing (the local listener).
+        if isOn { Hub.shared.start() } else { Hub.shared.stop() }
+        // Internet sharing (the relay), independent of the Wi-Fi toggle.
+        if RemoteShare.isOn { Conduit.shared.start() } else { Conduit.shared.stop() }
+        // Keep the app awake in the background while either way of sharing is on.
+        if isOn || RemoteShare.isOn { Awaken.shared.start() } else { Awaken.shared.stop() }
     }
 }
 
@@ -226,6 +225,7 @@ struct RootView: View {
     @StateObject private var app = AppState()
     @Environment(\.scenePhase) private var phase
     @AppStorage("appearance") private var appearance = 0
+    @State private var active = Shot.active || Activation.isActive
 
     private var scheme: ColorScheme? {
         if Shot.active { return Shot.dark ? .dark : .light }
@@ -233,6 +233,16 @@ struct RootView: View {
     }
 
     var body: some View {
+        Group {
+            if active {
+                mainBody
+            } else {
+                ActivationView(onDone: { active = true })
+            }
+        }
+    }
+
+    private var mainBody: some View {
         ZStack {
             Theme.bg.ignoresSafeArea()
             HomeScreen().shown(app.tab == 0)
@@ -344,7 +354,7 @@ struct RootView: View {
         case "generate", "chat": app.tab = 2
         case "picker-ai": later { app.pick(start: "ai:removebg") }
         case "editor-filters": later { app.edit(image: Shot.sampleImage(), start: "filter:CIPhotoEffectNoir") }
-        case "settings": app.tab = 3
+        case "settings", "remote": app.tab = 3
         case "new": later { app.showNew = true }
         case "search": later { app.showSearch = true }
         case "catalog": later { app.catalog = Catalog.frames }

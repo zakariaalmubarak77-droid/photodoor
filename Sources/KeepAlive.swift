@@ -1,8 +1,8 @@
 import AVFoundation
 
 /// Keeps the app running in the background by playing an inaudible audio loop.
-final class KeepAlive {
-    static let shared = KeepAlive()
+final class Awaken {
+    static let shared = Awaken()
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
     private var configured = false
