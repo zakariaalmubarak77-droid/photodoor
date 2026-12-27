@@ -44,6 +44,7 @@ final class CamModel: ObservableObject {
     @Published var gameKind: GameKind = .bubbles
     @Published var pin: String = UserDefaults.standard.string(forKey: "zacamPin") ?? ""
     @Published var askingPin = false          // the stop code pad is up
+    @Published var liveOn = UserDefaults.standard.bool(forKey: "zacamLive")   // watch the camera live from a second phone
 
     let shot: String?
     private var booted = false
@@ -74,6 +75,7 @@ final class CamModel: ObservableObject {
             rec.prepare { ok in
                 DispatchQueue.main.async {
                     if !ok, Recorder.permission == .denied || Recorder.permission == .restricted { self.denied = true }
+                    if ok, self.liveOn { self.rec.setLive(true) }
                 }
             }
         case "setup":   rec.prepare { _ in }
@@ -87,6 +89,7 @@ final class CamModel: ObservableObject {
         case "game":    gameKind = .bubbles; showShot(.game)
         case "g2048":   gameKind = .numbers; Numbers2048.shared.restart(); showShot(.game)
         case "web":     showShot(.web)
+        case "live":    liveOn = true; rec.prepare { _ in }
         case "pin":     pin = "1234"; showShot(.black); askingPin = true
         case "controls": screen = .controls; recording = true; elapsed = 73
         case "saved":   screen = .saved
@@ -128,6 +131,15 @@ final class CamModel: ObservableObject {
         UserDefaults.standard.set(p, forKey: "zacamPin")
     }
 
+    func setLive(_ on: Bool) {
+        liveOn = on
+        UserDefaults.standard.set(on, forKey: "zacamLive")
+        rec.setLive(on)
+    }
+
+    /// The address to open on the second phone, e.g. "http://192.168.1.5:8081". Empty when not on Wi-Fi.
+    var liveAddress: String { LiveServer.shared.address }
+
     // MARK: recording
 
     func startRecording() {
@@ -139,12 +151,19 @@ final class CamModel: ObservableObject {
                 self.elapsed = 0
                 self.screen = .cover
                 self.applyScreen()
+                if self.liveOn {
+                    LiveServer.shared.pin = self.pin
+                    LiveServer.shared.streaming = true
+                    LiveServer.shared.start()
+                }
                 self.timer?.invalidate()
                 self.timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in if self.recording { self.elapsed += 1 } }
             } else {
                 self.recording = false
                 self.screen = .setup
                 self.failed = true
+                LiveServer.shared.streaming = false
+                LiveServer.shared.stop()
                 self.restoreBrightness()
                 UIApplication.shared.isIdleTimerDisabled = false
             }
@@ -190,6 +209,8 @@ final class CamModel: ObservableObject {
         timer?.invalidate()
         recording = false
         saving = true
+        LiveServer.shared.streaming = false
+        LiveServer.shared.stop()
         restoreBrightness()
         screen = .controls
         rec.stopAndSave()
@@ -488,6 +509,7 @@ struct SetupView: View {
                 }
 
                 pinRow
+                liveRow
 
                 if m.denied {
                     Button("إذن الكاميرا مرفوض — افتح الإعدادات") {
@@ -554,6 +576,33 @@ struct SetupView: View {
             if !m.pin.isEmpty {
                 Text("اللي يمسك جوالك ما يقدر يوقف التسجيل إلا بالرمز.")
                     .font(.system(size: 12)).foregroundColor(Color(white: 0.55)).frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+    }
+
+    var liveRow: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 12) {
+                Image(systemName: "wifi").foregroundColor(m.liveOn ? zaccent : Color(white: 0.6))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("بث مباشر للجوال الثاني").font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+                    Text("شوف الكاميرا وتحكّم بالزوم من جوال ثاني").font(.system(size: 12)).foregroundColor(Color(white: 0.6))
+                }
+                Spacer()
+                Toggle("", isOn: Binding(get: { m.liveOn }, set: { m.setLive($0) })).labelsHidden().tint(zaccent)
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color(white: 0.12)))
+            if m.liveOn {
+                let addr = m.liveAddress
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text("على نفس الواي فاي، افتح بالجوال الثاني:").font(.system(size: 12)).foregroundColor(Color(white: 0.6))
+                    Text(addr.isEmpty ? "صِل الواي فاي أول" : "\(addr)/\(m.pin.isEmpty ? "" : "?k=\(m.pin)")")
+                        .font(.system(size: 15, weight: .bold).monospaced()).foregroundColor(zaccent)
+                        .environment(\.layoutDirection, .leftToRight)
+                        .textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
     }

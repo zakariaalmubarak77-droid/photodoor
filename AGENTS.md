@@ -41,7 +41,14 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 
 ## ZaCam (second app, same repo)
 - Target `ZaCam` in `project.yml`, code in `ZaCam/`, bundle id `com.zakaria.zacam`, published to `dist` as `ZaCam.ipa`.
-- On-phone video recorder (rebuilt 20 Dec 2026, was a laptop-streamed camera before). No server, no Bonjour, no laptop page.
+- On-phone video recorder (rebuilt 20 Dec 2026, was a laptop-streamed camera before). No Bonjour, no laptop gallery page.
+  Live view (2.6): an OPTIONAL plain HTTP server (`Live.swift`, `LiveServer`, port 8081) lets a second phone on the same
+  Wi-Fi watch the camera live in a browser and change the zoom. Off by default (`zacamLive`), switched on in setup; starts
+  only while recording with it on. No Bonjour (plain listener needs no local-network permission, like PhotoDoor's 8080).
+  `Recorder` adds an `AVCaptureVideoDataOutput` ONLY when `liveWanted` (kept off the session otherwise so 4K recording is
+  untouched); the delegate makes a small (~480px, q0.4) JPEG ~10fps into `LiveServer`. The page polls `/f.jpg`, and
+  1×/2×/3×/5× buttons POST `/zoom?v=` → `Recorder.setZoom` (videoZoomFactor, capped 8×). Code-lock PIN, if set, gates the
+  page via `?k=<pin>`. The server never touches the Photos library or the saved file.
 - `Recorder` (Camera.swift): AVCaptureSession + AVCaptureMovieFileOutput, video only (NO audio, no torch/flash), front/back,
   quality 4K/1080p/720p. Records to a temp .mov, then saves to the Photos library (add-only permission). On background it
   stops and saves so nothing is lost.
@@ -56,7 +63,7 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   Code lock (2.5): a 4-digit code in UserDefaults `zacamPin`; when set, `requestStop()` shows `PinPad` and only the right
   code stops, saves to Photos and `exit(0)`s. Wrong code or "إلغاء" goes back to the cover, still recording.
   iOS still shows the green camera dot and stops the camera when locked.
-- `-shot setup|cover|battery|clock|image|game|g2048|web|pin|controls|saved|denied` drives the workflow screenshots; `-demo`/simulator skip the real camera.
+- `-shot setup|cover|battery|clock|image|game|g2048|web|live|pin|controls|saved|denied` drives the workflow screenshots; `-demo`/simulator skip the real camera.
 - CamRoot keeps ONE `CameraPreview` mounted for setup/cover/controls (the cover view draws black or the picture on top); removing the preview when switching to the black cover was interrupting the 4K recording after a few frames (fixed 2.2). Background no longer force-stops; iOS stops the camera itself and the delegate saves.
 
 ## Picsart API

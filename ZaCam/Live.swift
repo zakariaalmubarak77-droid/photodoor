@@ -1,0 +1,199 @@
+import Foundation
+import Network
+import UIKit
+
+/// The Wi-Fi address of this phone (en0), e.g. "192.168.1.5". Empty when not on Wi-Fi.
+func localIP() -> String {
+    var candidates: [(String, String)] = []
+    var ifaddr: UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return "" }
+    var ptr: UnsafeMutablePointer<ifaddrs>? = first
+    while let cur = ptr {
+        let ifa = cur.pointee
+        ptr = ifa.ifa_next
+        guard let sa = ifa.ifa_addr else { continue }
+        if Int32(sa.pointee.sa_family) != AF_INET { continue }
+        let name = String(cString: ifa.ifa_name)
+        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        let len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        if getnameinfo(sa, len, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) != 0 { continue }
+        let ip = String(cString: host)
+        if ip.hasPrefix("127.") || ip.hasPrefix("169.254.") || ip.isEmpty { continue }
+        candidates.append((name, ip))
+    }
+    freeifaddrs(first)
+    if let wifi = candidates.first(where: { $0.0 == "en0" }) { return wifi.1 }
+    if let en = candidates.first(where: { $0.0.hasPrefix("en") }) { return en.1 }
+    if let lan = candidates.first(where: { $0.1.hasPrefix("192.168.") || $0.1.hasPrefix("10.") || $0.1.hasPrefix("172.") }) { return lan.1 }
+    return ""
+}
+
+/// A tiny plain HTTP server (port 8081) that lets a second phone on the same Wi-Fi watch the camera live, in a browser.
+/// No Bonjour — a plain listener needs no local-network permission (same as PhotoDoor's photo server on 8080).
+/// It only ever serves the newest frame the recorder hands it; it never touches the Photos library or the saved video.
+final class LiveServer {
+    static let shared = LiveServer()
+    let port: UInt16 = 8081
+
+    /// Set to the owner's 4-digit code while a code lock is on, so the page needs `?k=<code>`; empty means open.
+    var pin: String = ""
+    /// True only while recording with live sharing on — the recorder fills frames only then.
+    var streaming = false
+    /// Called when the viewer on the other phone asks to change the zoom (1.0 … device max).
+    var onZoom: (CGFloat) -> Void = { _ in }
+
+    private var listener: NWListener?
+    private let queue = DispatchQueue(label: "zacam.live", attributes: .concurrent)
+    private let lock = NSLock()
+    private var latest: Data?
+
+    func setFrame(_ d: Data) { lock.lock(); latest = d; lock.unlock() }
+    private func frame() -> Data? { lock.lock(); defer { lock.unlock() }; return latest }
+
+    var address: String { let ip = localIP(); return ip.isEmpty ? "" : "http://\(ip):\(port)" }
+
+    func start() {
+        lock.lock(); let running = listener != nil; lock.unlock()
+        if running { return }
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else { return }
+        do {
+            let params = NWParameters.tcp
+            params.allowLocalEndpointReuse = true
+            let l = try NWListener(using: params, on: nwPort)
+            l.newConnectionHandler = { [weak self] conn in
+                guard let self = self else { conn.cancel(); return }
+                conn.start(queue: self.queue)
+                self.read(conn, Data())
+            }
+            l.stateUpdateHandler = { [weak self] state in
+                if case .failed = state { self?.clear() }
+                if case .cancelled = state { self?.clear() }
+            }
+            lock.lock(); listener = l; lock.unlock()
+            l.start(queue: queue)
+        } catch { clear() }
+    }
+
+    func stop() {
+        lock.lock(); let l = listener; listener = nil; latest = nil; lock.unlock()
+        l?.cancel()
+    }
+
+    private func clear() { lock.lock(); listener = nil; lock.unlock() }
+
+    // MARK: requests
+
+    private func read(_ c: NWConnection, _ buffer: Data) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, isComplete, error in
+            guard let self = self else { c.cancel(); return }
+            var buf = buffer
+            if let d = data { buf.append(d) }
+            if let r = buf.range(of: Data("\r\n\r\n".utf8)) {
+                let head = String(decoding: buf.subdata(in: buf.startIndex..<r.lowerBound), as: UTF8.self)
+                self.handle(c, head)
+            } else if isComplete || error != nil || buf.count > 16384 {
+                c.cancel()
+            } else {
+                self.read(c, buf)
+            }
+        }
+    }
+
+    private func handle(_ c: NWConnection, _ head: String) {
+        let first = (head.components(separatedBy: "\r\n").first ?? "").components(separatedBy: " ")
+        guard first.count >= 2, first[0] == "GET" else { send(c, "405 Method Not Allowed", "text/plain", Data("GET".utf8)); return }
+        let target = first[1]
+        let path = target.components(separatedBy: "?").first ?? "/"
+        var q: [String: String] = [:]
+        if let qs = target.components(separatedBy: "?").dropFirst().first {
+            for pair in qs.components(separatedBy: "&") {
+                let kv = pair.components(separatedBy: "=")
+                if kv.count == 2 { q[kv[0]] = kv[1].removingPercentEncoding ?? kv[1] }
+            }
+        }
+        let ok = pin.isEmpty || q["k"] == pin
+
+        switch path {
+        case "/f.jpg":
+            guard ok else { send(c, "403 Forbidden", "text/plain", Data("no".utf8)); return }
+            if let d = frame() {
+                send(c, "200 OK", "image/jpeg", d, extra: ["Cache-Control: no-store"])
+            } else {
+                send(c, "503 Service Unavailable", "text/plain", Data("no frame".utf8))
+            }
+        case "/zoom":
+            guard ok else { send(c, "403 Forbidden", "text/plain", Data("no".utf8)); return }
+            if let v = q["v"], let f = Double(v) { onZoom(CGFloat(f)) }
+            send(c, "200 OK", "text/plain", Data("ok".utf8))
+        case "/":
+            if !ok { send(c, "200 OK", "text/html; charset=utf-8", Data(Self.login.utf8)); return }
+            send(c, "200 OK", "text/html; charset=utf-8", Data(page(k: q["k"] ?? "").utf8))
+        default:
+            send(c, "404 Not Found", "text/plain", Data("404".utf8))
+        }
+    }
+
+    private func send(_ c: NWConnection, _ status: String, _ type: String, _ body: Data, extra: [String] = []) {
+        var h = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
+        for e in extra { h += e + "\r\n" }
+        h += "\r\n"
+        var out = Data(h.utf8); out.append(body)
+        c.send(content: out, completion: .contentProcessed { _ in c.cancel() })
+    }
+
+    // MARK: pages
+
+    private func page(k: String) -> String {
+        """
+        <!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+        <title>ZaCam مباشر</title>
+        <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}
+        #v{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+        #b{position:absolute;top:12px;right:12px;z-index:2;background:rgba(0,0,0,.55);color:#fff;
+        font:600 14px -apple-system;padding:6px 12px;border-radius:20px;display:flex;align-items:center;gap:7px}
+        .d{width:10px;height:10px;border-radius:50%;background:#e53;animation:p 1s infinite}
+        @keyframes p{50%{opacity:.3}}
+        #m{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:#888;font:500 17px -apple-system}
+        #z{position:absolute;bottom:26px;left:0;right:0;z-index:2;display:flex;gap:10px;justify-content:center}
+        #z button{font:700 17px -apple-system;color:#fff;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.25);
+        width:58px;height:46px;border-radius:14px}
+        #z button.on{background:#B128C7;border-color:#B128C7}
+        </style></head><body>
+        <div id="b"><span class="d"></span>مباشر</div>
+        <img id="v"><div id="m">في انتظار الصورة…</div>
+        <div id="z"></div>
+        <script>
+        var k="\(k)";
+        var v=document.getElementById('v'), m=document.getElementById('m');
+        function tick(){var i=new Image();
+        i.onload=function(){v.src=i.src;m.style.display='none';setTimeout(tick,90)};
+        i.onerror=function(){m.style.display='flex';setTimeout(tick,600)};
+        i.src='/f.jpg?k='+k+'&t='+Date.now();}
+        tick();
+        var zb=document.getElementById('z');
+        [1,2,3,5].forEach(function(f){var btn=document.createElement('button');
+        btn.textContent=f+'×';
+        btn.onclick=function(){fetch('/zoom?k='+k+'&v='+f);
+        [].forEach.call(zb.children,function(x){x.className=''});btn.className='on';};
+        zb.appendChild(btn);});
+        zb.children[0].className='on';
+        </script></body></html>
+        """
+    }
+
+    static let login = """
+    <!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>ZaCam</title>
+    <style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#111;
+    font-family:-apple-system}form{text-align:center;color:#fff}
+    input{font-size:22px;text-align:center;padding:12px;border-radius:12px;border:none;width:160px;letter-spacing:6px}
+    button{margin-top:14px;font-size:18px;padding:12px 28px;border:none;border-radius:12px;background:#B128C7;color:#fff;font-weight:700}
+    </style></head><body>
+    <form onsubmit="location='/?k='+document.getElementById('c').value;return false">
+    <div style="font-size:20px;font-weight:700;margin-bottom:16px">أدخل الرمز</div>
+    <input id="c" inputmode="numeric" maxlength="4" autofocus><br><button>دخول</button>
+    </form></body></html>
+    """
+}
