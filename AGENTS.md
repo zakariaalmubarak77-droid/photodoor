@@ -103,10 +103,14 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   only while recording with it on. No Bonjour (plain listener needs no local-network permission, like PhotoDoor's 8080).
   `Recorder` adds an `AVCaptureVideoDataOutput` ONLY when `liveWanted` (kept off the session otherwise so 4K recording is
   untouched); the delegate makes a small (~480px, q0.4) JPEG ~10fps into `LiveServer`. The page polls `/f.jpg`, and
-  1×/2×/3×/5× buttons POST `/zoom?v=` → `Recorder.setZoom` (videoZoomFactor, capped 8×). Code-lock PIN, if set, gates the
+  a zoom slider + presets POST `/zoom?v=<uiX>` → `Recorder.setUIZoom` (real lens switching across the range). Code-lock PIN, if set, gates the
   page via `?k=<pin>`. The server never touches the Photos library or the saved file.
-- `Recorder` (Camera.swift): AVCaptureSession + AVCaptureMovieFileOutput, video only (NO audio, no torch/flash), front/back,
-  quality 4K/1080p/720p. Records to a temp .mov, then saves to the Photos library (add-only permission). On background it
+- `Recorder` (Camera.swift): AVCaptureSession + AVCaptureMovieFileOutput, video only (NO audio, no torch/flash), front/back.
+  Multi-lens (2.7): uses `builtInTripleCamera`→dualWide→dual→wide so one zoom spans 0.5×/1×/3× with real optical lens
+  switching. Format is chosen by resolution + fps (`applyFormatLocked`, `sessionPreset = .inputPriority`): 4K@30/60,
+  1080p/720p also @120/240 slow-motion (`fps`, `zacamFPS`; `fpsOptions` limits 4K to 30/60). Zoom is driven in UI "×"
+  units via `setUIZoom` (anchored at the first lens switch-over = 1×; `zoomMinX`/`zoomMaxX` sent to `LiveServer` for the
+  live page's slider). Records to a temp .mov, then saves to the Photos library (add-only permission). On background it
   stops and saves so nothing is lost.
 - `ZaCamApp.swift`: setup screen (live preview, pick camera/quality, a 3x2 grid of covers, a code lock row, big
   "ابدأ التسجيل"). Recording only starts when the owner presses record. The cover is ONE enum `Cover`

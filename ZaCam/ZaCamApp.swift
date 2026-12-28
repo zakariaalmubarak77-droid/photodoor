@@ -35,6 +35,7 @@ final class CamModel: ObservableObject {
     @Published var recording = false
     @Published var front = false
     @Published var quality = 2160
+    @Published var fps = 30
     @Published var denied = false
     @Published var failed = false
     @Published var saving = false
@@ -59,7 +60,8 @@ final class CamModel: ObservableObject {
         rec.demo = true
         #endif
         if args.contains("-demo") || shot != nil { rec.demo = true }
-        front = rec.front; quality = rec.quality
+        front = rec.front; quality = rec.quality; fps = rec.fps
+        if quality == 2160 && fps > 60 { fps = 60; rec.setFps(60) }   // 4K is 30/60 only
         if let d = try? Data(contentsOf: coverURL), let img = UIImage(data: d) { coverImage = img }
         cover = Cover(rawValue: UserDefaults.standard.string(forKey: "zacamCover") ?? "") ?? .black
         if cover == .picture && coverImage == nil { cover = .black }
@@ -102,7 +104,13 @@ final class CamModel: ObservableObject {
     // MARK: setup actions
 
     func flip() { rec.switchCamera(); front = rec.front }
-    func setQuality(_ q: Int) { rec.setQuality(q); quality = q }
+    func setQuality(_ q: Int) {
+        rec.setQuality(q); quality = q
+        if !fpsOptions.contains(fps) { setFps(60) }   // 4K tops out at 60
+    }
+    func setFps(_ f: Int) { rec.setFps(f); fps = f }
+    /// Frame rates the chosen resolution supports (4K: 30/60; 1080p & 720p also 120/240 slow-motion).
+    var fpsOptions: [Int] { quality == 2160 ? [30, 60] : [30, 60, 120, 240] }
 
     func setCover(_ c: Cover) {
         cover = c
@@ -491,6 +499,12 @@ struct SetupView: View {
 
                 Picker("", selection: Binding(get: { m.quality }, set: { m.setQuality($0) })) {
                     Text("4K").tag(2160); Text("1080p").tag(1080); Text("720p").tag(720)
+                }.pickerStyle(.segmented)
+
+                Picker("", selection: Binding(get: { m.fps }, set: { m.setFps($0) })) {
+                    ForEach(m.fpsOptions, id: \.self) { f in
+                        Text(f >= 120 ? "\(f)‏ بطيء" : "\(f) إطار").tag(f)
+                    }
                 }.pickerStyle(.segmented)
 
                 Text("ايش يظهر على الشاشة وهو يسجّل").font(.system(size: 14, weight: .semibold))

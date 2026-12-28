@@ -39,8 +39,11 @@ final class LiveServer {
     var pin: String = ""
     /// True only while recording with live sharing on — the recorder fills frames only then.
     var streaming = false
-    /// Called when the viewer on the other phone asks to change the zoom (1.0 … device max).
+    /// Called when the viewer on the other phone asks to change the zoom, in UI "×" units.
     var onZoom: (CGFloat) -> Void = { _ in }
+    /// The camera's zoom range in UI "×" units (set by the recorder), so the page's slider spans the real lenses.
+    var zoomMinX: Double = 1
+    var zoomMaxX: Double = 1
 
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "zacam.live", attributes: .concurrent)
@@ -155,29 +158,37 @@ final class LiveServer {
         .d{width:10px;height:10px;border-radius:50%;background:#e53;animation:p 1s infinite}
         @keyframes p{50%{opacity:.3}}
         #m{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:#888;font:500 17px -apple-system}
-        #z{position:absolute;bottom:26px;left:0;right:0;z-index:2;display:flex;gap:10px;justify-content:center}
-        #z button{font:700 17px -apple-system;color:#fff;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.25);
-        width:58px;height:46px;border-radius:14px}
-        #z button.on{background:#B128C7;border-color:#B128C7}
+        #z{position:absolute;bottom:20px;left:16px;right:16px;z-index:2;display:flex;flex-direction:column;align-items:center;gap:10px}
+        #zl{color:#fff;font:800 16px -apple-system;background:rgba(0,0,0,.55);padding:3px 14px;border-radius:14px}
+        #zr{width:100%;max-width:520px;height:30px}
+        #zp{display:flex;gap:8px}
+        #zp button{font:700 15px -apple-system;color:#fff;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.25);
+        padding:7px 13px;border-radius:12px}
+        #zp button.on{background:#B128C7;border-color:#B128C7}
         </style></head><body>
         <div id="b"><span class="d"></span>مباشر</div>
         <img id="v"><div id="m">في انتظار الصورة…</div>
-        <div id="z"></div>
+        <div id="z"><div id="zl">1.0×</div>
+        <input id="zr" type="range" min="\(String(format: "%.2f", zoomMinX))" max="\(String(format: "%.2f", zoomMaxX))" step="0.1" value="1">
+        <div id="zp"></div></div>
         <script>
-        var k="\(k)";
+        var k="\(k)", minx=\(String(format: "%.2f", zoomMinX)), maxx=\(String(format: "%.2f", zoomMaxX));
         var v=document.getElementById('v'), m=document.getElementById('m');
         function tick(){var i=new Image();
         i.onload=function(){v.src=i.src;m.style.display='none';setTimeout(tick,90)};
         i.onerror=function(){m.style.display='flex';setTimeout(tick,600)};
         i.src='/f.jpg?k='+k+'&t='+Date.now();}
         tick();
-        var zb=document.getElementById('z');
-        [1,2,3,5].forEach(function(f){var btn=document.createElement('button');
-        btn.textContent=f+'×';
-        btn.onclick=function(){fetch('/zoom?k='+k+'&v='+f);
-        [].forEach.call(zb.children,function(x){x.className=''});btn.className='on';};
-        zb.appendChild(btn);});
-        zb.children[0].className='on';
+        var zr=document.getElementById('zr'), zl=document.getElementById('zl'), zp=document.getElementById('zp');
+        function lbl(x){zl.textContent=(+x).toFixed(1)+'×';}
+        function mark(x){[].forEach.call(zp.children,function(b){b.className=Math.abs(b.dataset.v-x)<0.06?'on':'';});}
+        function send(x){fetch('/zoom?k='+k+'&v='+x);}
+        zr.oninput=function(){lbl(this.value);mark(this.value);send(this.value);};
+        function go(x){x=Math.max(minx,Math.min(maxx,+x));zr.value=x;lbl(x);mark(x);send(x);}
+        [0.5,1,2,3,5].forEach(function(val){if(val<minx-0.01||val>maxx+0.01)return;
+        var b=document.createElement('button');b.textContent=val+'×';b.dataset.v=val;
+        b.onclick=function(){go(val);};zp.appendChild(b);});
+        go(1);
         </script></body></html>
         """
     }

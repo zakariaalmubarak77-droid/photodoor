@@ -21,6 +21,18 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
     /// Whether the live frame output should be attached to the session. Set before recording starts.
     var liveWanted = false
 
+    /// Frames per second: 30, 60, 120 or 240. Kept between launches. 120/240 are slow-motion (1080p/720p only).
+    @Published var fps: Int = {
+        let v = UserDefaults.standard.integer(forKey: "zacamFPS")
+        return [30, 60, 120, 240].contains(v) ? v : 30
+    }()
+
+    /// Zoom: the device zoom factor that equals the UI's "1×" (the main wide lens). Ultra-wide sits below it.
+    private var anchorZoom: CGFloat = 1
+    /// The zoom range in UI "×" units (e.g. 0.5 … 10), for the live page's slider.
+    private(set) var zoomMinX: Double = 1
+    private(set) var zoomMaxX: Double = 1
+
     @Published private(set) var ready = false
     @Published private(set) var recording = false
     @Published private(set) var saving = false
@@ -62,19 +74,29 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
         }
     }
 
-    private func preset(for q: Int) -> AVCaptureSession.Preset {
+    private func dims(for q: Int) -> (Int, Int) {
         switch q {
-        case 2160: return .hd4K3840x2160
-        case 1080: return .hd1920x1080
-        default: return .hd1280x720
+        case 2160: return (3840, 2160)
+        case 1080: return (1920, 1080)
+        default: return (1280, 720)
         }
+    }
+
+    /// The best back camera: the triple lens (0.5× + 1× + 3×) if present, then dual, then plain wide.
+    private func bestDevice(_ useFront: Bool) -> AVCaptureDevice? {
+        if !useFront {
+            if let d = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) { return d }
+            if let d = AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back) { return d }
+            if let d = AVCaptureDevice.default(.builtInDualCamera, for: .video, position: .back) { return d }
+        }
+        return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: useFront ? .front : .back)
     }
 
     private func configure(_ done: ((Bool) -> Void)?) {
         sessionQueue.async {
             if self.videoInput == nil {
                 self.session.beginConfiguration()
-                self.applyPresetLocked()
+                self.session.sessionPreset = .inputPriority
                 self.setCameraLocked(self.front)
                 if !self.session.outputs.contains(self.movieOutput), self.session.canAddOutput(self.movieOutput) {
                     self.session.addOutput(self.movieOutput)
@@ -88,17 +110,60 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
         }
     }
 
-    private func applyPresetLocked() {
-        let want = preset(for: quality)
-        session.sessionPreset = session.canSetSessionPreset(want) ? want : .high
+    private func setCameraLocked(_ useFront: Bool) {
+        guard let device = bestDevice(useFront), let input = try? AVCaptureDeviceInput(device: device) else { return }
+        if let old = videoInput { session.removeInput(old) }
+        guard session.canAddInput(input) else { return }
+        session.addInput(input); videoInput = input
+        session.sessionPreset = .inputPriority
+        applyFormatLocked(device)
+        computeZoomLocked(device)
     }
 
-    private func setCameraLocked(_ useFront: Bool) {
-        let pos: AVCaptureDevice.Position = useFront ? .front : .back
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: pos),
-              let input = try? AVCaptureDeviceInput(device: device) else { return }
-        if let old = videoInput { session.removeInput(old) }
-        if session.canAddInput(input) { session.addInput(input); videoInput = input }
+    /// Pick the device format that matches the chosen resolution and reaches the chosen fps (4K60, 1080p240, …).
+    private func applyFormatLocked(_ device: AVCaptureDevice) {
+        let target = dims(for: quality)
+        let want = Double(fps)
+        var best: AVCaptureDevice.Format?
+        var bestScore = -1.0
+        for f in device.formats {
+            let d = CMVideoFormatDescriptionGetDimensions(f.formatDescription)
+            guard Int(d.width) == target.0 && Int(d.height) == target.1 else { continue }
+            let maxR = f.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0
+            var score = 0.0
+            if maxR + 0.5 >= want { score += 1000 }       // reaches the wanted fps
+            score += min(maxR, 300)                        // otherwise, the higher the better
+            if !f.isVideoBinned { score += 40 }
+            if score > bestScore { bestScore = score; best = f }
+        }
+        guard let fmt = best else { return }               // nothing matched — keep the default format
+        do {
+            try device.lockForConfiguration()
+            device.activeFormat = fmt
+            let cap = fmt.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 30
+            let use = min(want, cap)
+            let dur = CMTime(value: 1, timescale: CMTimeScale(use.rounded()))
+            device.activeVideoMinFrameDuration = dur
+            device.activeVideoMaxFrameDuration = dur
+            device.unlockForConfiguration()
+        } catch {}
+    }
+
+    /// Work out the UI zoom range (0.5×, 1×, 3× …) from the lens switch-over points, and start at 1× (main lens).
+    private func computeZoomLocked(_ device: AVCaptureDevice) {
+        let switchovers = device.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat(truncating: $0) }
+        anchorZoom = switchovers.first ?? 1
+        let minDev = device.minAvailableVideoZoomFactor
+        let maxDev = min(device.maxAvailableVideoZoomFactor, anchorZoom * 10)
+        zoomMinX = Double(minDev / anchorZoom)
+        zoomMaxX = Double(maxDev / anchorZoom)
+        LiveServer.shared.zoomMinX = zoomMinX
+        LiveServer.shared.zoomMaxX = zoomMaxX
+        do {
+            try device.lockForConfiguration()
+            device.videoZoomFactor = max(minDev, min(anchorZoom, maxDev))
+            device.unlockForConfiguration()
+        } catch {}
     }
 
     func switchCamera() {
@@ -117,7 +182,7 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
     /// Attach or detach the live-frame output. Only call while NOT recording (we are on the setup screen then).
     func setLive(_ on: Bool) {
         liveWanted = on
-        LiveServer.shared.onZoom = { [weak self] f in self?.setZoom(f) }
+        LiveServer.shared.onZoom = { [weak self] x in self?.setUIZoom(Double(x)) }
         if demo { return }
         sessionQueue.async {
             self.session.beginConfiguration()
@@ -152,15 +217,16 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
         if c.isVideoMirroringSupported { c.automaticallyAdjustsVideoMirroring = false; c.isVideoMirrored = front }
     }
 
-    /// Set by the viewer on the other phone (1.0 = no zoom, up to the device max, capped at 8x).
-    func setZoom(_ factor: CGFloat) {
+    /// Set by the viewer on the other phone, in UI "×" units (0.5 = ultra-wide, 1 = main, 3 = tele …).
+    /// Real optical lens switching happens automatically as the zoom crosses the switch-over points.
+    func setUIZoom(_ x: Double) {
         if demo { return }
         sessionQueue.async {
             guard let device = self.videoInput?.device else { return }
             do {
                 try device.lockForConfiguration()
-                let maxZ = min(device.activeFormat.videoMaxZoomFactor, 8)
-                device.videoZoomFactor = max(1, min(factor, maxZ))
+                let dev = CGFloat(x) * self.anchorZoom
+                device.videoZoomFactor = max(device.minAvailableVideoZoomFactor, min(dev, device.maxAvailableVideoZoomFactor))
                 device.unlockForConfiguration()
             } catch {}
         }
@@ -185,10 +251,25 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
         guard [2160, 1080, 720].contains(q) else { return }
         quality = q
         UserDefaults.standard.set(q, forKey: "zacamQuality")
+        reconfigureFormat()
+    }
+
+    func setFps(_ f: Int) {
+        guard [30, 60, 120, 240].contains(f) else { return }
+        fps = f
+        UserDefaults.standard.set(f, forKey: "zacamFPS")
+        reconfigureFormat()
+    }
+
+    private func reconfigureFormat() {
         if demo { return }
         sessionQueue.async {
+            guard let device = self.videoInput?.device else { return }
             self.session.beginConfiguration()
-            self.applyPresetLocked()
+            self.session.sessionPreset = .inputPriority
+            self.applyFormatLocked(device)
+            self.computeZoomLocked(device)
+            self.applyDataOrientationLocked()
             self.session.commitConfiguration()
         }
     }
