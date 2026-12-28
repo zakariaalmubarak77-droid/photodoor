@@ -122,6 +122,31 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 - `-shot setup|cover|battery|clock|image|game|g2048|web|live|pin|controls|saved|denied` drives the workflow screenshots; `-demo`/simulator skip the real camera.
 - CamRoot keeps ONE `CameraPreview` mounted for setup/cover/controls (the cover view draws black or the picture on top); removing the preview when switching to the black cover was interrupting the 4K recording after a few frames (fixed 2.2). Background no longer force-stops; iOS stops the camera itself and the delegate saves.
 
+## Trader (third app, same repo) — "حاسبة"
+- Target `Trader` in `project.yml`, code in `Trader/`, bundle id `com.zakaria.calc`, published to `dist` as `Trader.ipa`.
+- A private technical-analysis / trade-building tool for the owner, DISGUISED as a calculator (owner asked, after he dropped
+  the notes + hide-apps idea). iOS cannot hide other apps on the device, so the disguise is in-app: the launcher icon and
+  name are a plain calculator («حاسبة»), and a **3-finger triple tap** (same gesture as ZaCam) reveals the trading tool.
+  An optional 4-digit code (`RevealPinPad`) gates the reveal. Another 3-finger triple tap (or the «إخفاء» button) hides it
+  back to the calculator. Arabic, RTL, light + dark (`Pal` dynamic colours), one green accent.
+- `Trader/TraderApp.swift` — `@main`, `AppModel` (reveal/pin/shot state), `RootView` (calculator underneath, trading on top),
+  `TripleTapInstaller` (a window-level `UITapGestureRecognizer`, 3 taps × 3 touches, `cancelsTouchesInView=false` and a
+  pass-through view so it never steals the calculator's own taps), `RevealPinPad`, and a real working `CalculatorView`.
+- `Trader/Market.swift` — `Candle`, `Instrument` (Yahoo symbol + Arabic name), `TF` (timeframes), and the data layer.
+  Live candles come from Yahoo Finance (`query1.finance.yahoo.com/v8/finance/chart/...`, no key) ON THE PHONE. In the
+  simulator and in `-shot` mode `Market.mock` is on and believable stand-in candles are generated (no network), like
+  PhotoDoor's `GridSource.mock`. Default watchlist: gold, EUR/USD, GBP/USD, USD/JPY, BTC, oil; the owner can add any Yahoo symbol.
+- `Trader/Indicators.swift` — pure maths: SMA, EMA, RSI, MACD, Bollinger, ATR. `Trader/Analysis.swift` — `Analyzer.run`
+  turns the latest indicator values into a bias (صاعد/هابط/محايد) with Arabic reasons, and `buildPlan` makes the trade
+  (entry, stop = ATR×mult, 3 targets at 1R/2R/3R, position size from balance × risk%). `Trader/ChartView.swift` —
+  hand-drawn candlestick chart (Canvas) with two EMA lines, forced LTR so RTL does not mirror the time axis.
+- `Trader/Trading.swift` — `Store` (instruments/pin/balance/risk in UserDefaults, quotes), the Markets tab (`WatchlistView`),
+  `DetailView` (chart + bias + reasons + «ابنِ صفقة»), `TradeSheet`, `AddSheet`, `SettingsView`.
+- Honest by design: every analysis/trade screen says it is automated indicator reading, not advice and not a guarantee.
+  No accounts, no real orders, no broker link, no prices-as-promises. Nothing is placed or sent anywhere.
+- `-shot calc|watchlist|detail|trade|settings|pin` drives the workflow screenshots (`shots/trader-*.png`); the simulator
+  always uses mock data. `build.yml` builds the target, packages `Trader.ipa`, screenshots it, and publishes it to `dist`.
+
 ## Picsart API
 - Local photos are first uploaded to `https://upload.picsart.com/v2/files` (multipart: `file`, `type=editing-temp`,
   `Authorization: Bearer <key>`); the returned URL goes into `imageUrls`. Data URIs are rejected by the API.
