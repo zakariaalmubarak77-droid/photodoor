@@ -21,6 +21,19 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
     /// Whether the live frame output should be attached to the session. Set before recording starts.
     var liveWanted = false
 
+    // Motion mode (owner asked, 2.8): watch the scene and only record while something moves or the light changes;
+    // keep recording until `tailSeconds` of quiet pass, then save that clip and keep watching for the next one.
+    /// Record only on movement/light. Set before recording starts.
+    var motionWanted = false
+    private var armed = false              // watching, ready to capture
+    private var segmentActive = false      // a motion clip is being written right now
+    private var savedAnySegment = false
+    private var prevGray: [UInt8]?         // last analysed frame (tiny grayscale), for frame-to-frame change
+    private var armStart = 0.0             // when watching (re)started, for a short warm-up
+    private var lastEvent = 0.0            // time of the last motion/light event
+    private let tailSeconds = 300.0        // keep recording 5 minutes after the last movement
+    private let mGridW = 32, mGridH = 24   // analyse a 32×24 thumbnail
+
     /// Frames per second: 30, 60, 120 or 240. Kept between launches. 120/240 are slow-motion (1080p/720p only).
     @Published var fps: Int = {
         let v = UserDefaults.standard.integer(forKey: "zacamFPS")
@@ -197,7 +210,7 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
     }
 
     private func addDataOutputLocked() {
-        guard liveWanted else { return }
+        guard liveWanted || motionWanted else { return }
         if !session.outputs.contains(dataOutput), session.canAddOutput(dataOutput) {
             dataOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
             dataOutput.alwaysDiscardsLateVideoFrames = true
@@ -232,19 +245,72 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
         }
     }
 
+    /// Attach or detach the motion watcher. Only call while NOT recording (on the setup screen).
+    func setMotion(_ on: Bool) {
+        motionWanted = on
+        if demo { return }
+        sessionQueue.async {
+            self.session.beginConfiguration()
+            if on {
+                self.addDataOutputLocked()
+            } else if !self.liveWanted, self.session.outputs.contains(self.dataOutput) {
+                self.dataOutput.setSampleBufferDelegate(nil, queue: nil)
+                self.session.removeOutput(self.dataOutput)
+            }
+            self.session.commitConfiguration()
+        }
+    }
+
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard LiveServer.shared.streaming else { return }
+        let liveOn = LiveServer.shared.streaming
+        let motionOn = motionWanted && armed
+        guard liveOn || motionOn else { return }
         let now = CFAbsoluteTimeGetCurrent()
-        if now - lastFrame < 0.1 { return }          // ~10 frames a second is plenty for a live view
+        if now - lastFrame < 0.1 { return }          // ~10 frames a second is plenty
         lastFrame = now
         guard let px = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        var ci = CIImage(cvPixelBuffer: px)
+        let ci = CIImage(cvPixelBuffer: px)
         let w = ci.extent.width
         guard w > 1 else { return }
-        let scale = 480 / w
-        ci = ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        guard let cg = ciContext.createCGImage(ci, from: ci.extent) else { return }
-        if let d = UIImage(cgImage: cg).jpegData(compressionQuality: 0.4) { LiveServer.shared.setFrame(d) }
+        if motionOn { analyseMotion(ci, now: now) }
+        if liveOn {
+            let scaled = ci.transformed(by: CGAffineTransform(scaleX: 480 / w, y: 480 / w))
+            if let cg = ciContext.createCGImage(scaled, from: scaled.extent),
+               let d = UIImage(cgImage: cg).jpegData(compressionQuality: 0.4) { LiveServer.shared.setFrame(d) }
+        }
+    }
+
+    /// Compare this frame to the last one on a tiny grid; a big enough change (a moving object OR a light change)
+    /// starts a clip, and resets the 5-minute "keep recording" timer. 5 minutes of quiet end and save the clip.
+    private func analyseMotion(_ ci: CIImage, now: Double) {
+        let gw = mGridW, gh = mGridH
+        let ext = ci.extent
+        let small = ci.transformed(by: CGAffineTransform(scaleX: CGFloat(gw) / ext.width, y: CGFloat(gh) / ext.height))
+        var rgba = [UInt8](repeating: 0, count: gw * gh * 4)
+        ciContext.render(small, toBitmap: &rgba, rowBytes: gw * 4,
+                         bounds: CGRect(x: 0, y: 0, width: gw, height: gh),
+                         format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        var gray = [UInt8](repeating: 0, count: gw * gh)
+        for i in 0..<(gw * gh) {
+            gray[i] = UInt8((Int(rgba[i*4]) + Int(rgba[i*4+1]) + Int(rgba[i*4+2])) / 3)
+        }
+        defer { prevGray = gray }
+        guard let prev = prevGray, now - armStart > 1.2 else { return }   // warm up before reacting
+        var changed = 0, sumDiff = 0
+        for i in 0..<gray.count {
+            let d = abs(Int(gray[i]) - Int(prev[i]))
+            sumDiff += d
+            if d > 18 { changed += 1 }
+        }
+        let frac = Double(changed) / Double(gray.count)       // share of the picture that moved
+        let avgDiff = Double(sumDiff) / Double(gray.count)     // overall brightness shift (light)
+        let event = frac > 0.045 || avgDiff > 10
+        if event {
+            lastEvent = now
+            if !segmentActive { segmentActive = true; beginSegment() }
+        } else if segmentActive && lastEvent > 0 && now - lastEvent > tailSeconds {
+            endSegmentKeepWatching()
+        }
     }
 
     func setQuality(_ q: Int) {
@@ -276,6 +342,56 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
 
     // MARK: recording
 
+    private func newTempURL() -> URL {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ZaCam-\(df.string(from: Date())).mov")
+        try? FileManager.default.removeItem(at: url)
+        return url
+    }
+
+    private func prepMovieConnectionLocked() -> Bool {
+        guard let c = movieOutput.connection(with: .video) else { return false }
+        if #available(iOS 17.0, *) {
+            if c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }
+        } else if c.isVideoOrientationSupported {
+            c.videoOrientation = .portrait
+        }
+        if c.isVideoMirroringSupported {
+            c.automaticallyAdjustsVideoMirroring = false
+            c.isVideoMirrored = front
+        }
+        return true
+    }
+
+    /// A motion clip starts: arm the connection and start writing a fresh file.
+    private func beginSegment() {
+        lastEvent = CFAbsoluteTimeGetCurrent()
+        sessionQueue.async {
+            guard self.session.isRunning, !self.movieOutput.isRecording, self.prepMovieConnectionLocked() else { return }
+            let url = self.newTempURL(); self.tempURL = url
+            self.movieOutput.startRecording(to: url, recordingDelegate: self)
+        }
+    }
+
+    /// 5 minutes of quiet: stop the clip (it saves and we keep watching for the next movement).
+    private func endSegmentKeepWatching() {
+        sessionQueue.async {
+            if self.movieOutput.isRecording { self.movieOutput.stopRecording() }
+        }
+    }
+
+    private func reArm() {
+        dataQueue.async {
+            self.segmentActive = false
+            self.prevGray = nil
+            self.armStart = CFAbsoluteTimeGetCurrent()
+            self.lastEvent = 0
+        }
+        DispatchQueue.main.async { self.saving = false }
+    }
+
     func start() {
         if recording { return }
         userStopped = false
@@ -286,30 +402,32 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
             onStarted?(true)
             return
         }
+        // Motion mode: don't record yet — arm the watcher and show the cover; a movement starts the first clip.
+        if motionWanted {
+            sessionQueue.async {
+                guard self.session.isRunning, self.videoInput != nil else {
+                    DispatchQueue.main.async { self.onStarted?(false) }
+                    return
+                }
+                self.confirmedStart = true
+                self.savedAnySegment = false
+                self.dataQueue.async {
+                    self.segmentActive = false
+                    self.prevGray = nil
+                    self.armStart = CFAbsoluteTimeGetCurrent()
+                    self.lastEvent = 0
+                    self.armed = true
+                }
+                DispatchQueue.main.async { self.recording = true; self.onStarted?(true) }
+            }
+            return
+        }
         sessionQueue.async {
-            guard self.session.isRunning, self.videoInput != nil else {
+            guard self.session.isRunning, self.videoInput != nil, self.prepMovieConnectionLocked() else {
                 DispatchQueue.main.async { self.onStarted?(false) }
                 return
             }
-            if let c = self.movieOutput.connection(with: .video) {
-                if #available(iOS 17.0, *) {
-                    if c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }
-                } else if c.isVideoOrientationSupported {
-                    c.videoOrientation = .portrait
-                }
-                if c.isVideoMirroringSupported {
-                    c.automaticallyAdjustsVideoMirroring = false
-                    c.isVideoMirrored = self.front
-                }
-            } else {
-                DispatchQueue.main.async { self.onStarted?(false) }
-                return
-            }
-            let df = DateFormatter()
-            df.locale = Locale(identifier: "en_US_POSIX")
-            df.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("ZaCam-\(df.string(from: Date())).mov")
-            try? FileManager.default.removeItem(at: url)
+            let url = self.newTempURL()
             self.tempURL = url
             self.movieOutput.startRecording(to: url, recordingDelegate: self)
             // Backstop: if neither delegate fires, report a failed start.
@@ -321,6 +439,8 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
 
     func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL, from connections: [AVCaptureConnection]) {
         confirmedStart = true
+        // In motion mode the app was already told "started" when we armed; a clip starting must not re-fire that.
+        if motionWanted { return }
         DispatchQueue.main.async {
             self.recording = true
             self.onStarted?(true)
@@ -339,10 +459,14 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
             }
             return
         }
+        dataQueue.async { self.armed = false }     // stop analysing frames first
         sessionQueue.async {
             if self.movieOutput.isRecording {
                 DispatchQueue.main.async { self.saving = true }
                 self.movieOutput.stopRecording()
+            } else if self.motionWanted {
+                // Armed but nothing is recording right now — just close (any clips were already saved).
+                DispatchQueue.main.async { self.recording = false; self.saving = false; self.onSaved?(true) }
             }
         }
     }
@@ -354,23 +478,30 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
             DispatchQueue.main.async { self.recording = false; self.saving = false; self.onStarted?(false) }
             return
         }
-        DispatchQueue.main.async { self.recording = false; self.saving = true }
+        // Motion clip that ended on the quiet timer (not the owner's stop): save it, then keep watching.
+        let keepWatching = motionWanted && !userStopped
+        if !keepWatching { DispatchQueue.main.async { self.recording = false; self.saving = true } }
         let size = (try? FileManager.default.attributesOfItem(atPath: outputFileURL.path)[.size] as? NSNumber)??.intValue ?? 0
         if size < 20_000 {
             try? FileManager.default.removeItem(at: outputFileURL)
-            DispatchQueue.main.async { self.saving = false; self.onSaved?(false) }
+            if keepWatching { reArm() } else { DispatchQueue.main.async { self.saving = false; self.onSaved?(false) } }
             return
         }
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
-                DispatchQueue.main.async { self.saving = false; self.onSaved?(false) }
+                if keepWatching { self.reArm() } else { DispatchQueue.main.async { self.saving = false; self.onSaved?(false) } }
                 return
             }
             PHPhotoLibrary.shared().performChanges {
                 PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: outputFileURL)
             } completionHandler: { ok, _ in
                 try? FileManager.default.removeItem(at: outputFileURL)
-                DispatchQueue.main.async { self.saving = false; self.onSaved?(ok) }
+                if keepWatching {
+                    self.savedAnySegment = self.savedAnySegment || ok
+                    self.reArm()
+                } else {
+                    DispatchQueue.main.async { self.saving = false; self.onSaved?(ok) }
+                }
             }
         }
     }

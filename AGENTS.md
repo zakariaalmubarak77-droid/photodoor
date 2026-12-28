@@ -112,6 +112,15 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   units via `setUIZoom` (anchored at the first lens switch-over = 1×; `zoomMinX`/`zoomMaxX` sent to `LiveServer` for the
   live page's slider). Records to a temp .mov, then saves to the Photos library (add-only permission). On background it
   stops and saves so nothing is lost.
+- Motion mode (Camera.swift + `motionRow`, 2.8, owner asked): record ONLY while something moves in front of the camera
+  or the light changes, then keep recording `tailSeconds` (300s = 5 min) after the last event, save that clip and keep
+  watching for the next. Toggle `zacamMotion`. The `dataOutput` frame stream (shared with live) is attached when
+  `liveWanted || motionWanted`; `analyseMotion` renders a 32×24 grayscale thumbnail per frame (~10fps) and compares it
+  to the previous one — `frac`>0.045 of cells changed OR average brightness shift (`avgDiff`)>10 counts as an event
+  (so a moving object AND a light change both trigger). In motion mode `start()` only ARMS (shows the cover, no movie);
+  `beginSegment`/`endSegmentKeepWatching` start/stop each clip; `didFinishRecordingTo` saves the clip and, when it ended
+  on the quiet timer (not the owner's stop), `reArm`s instead of calling `onSaved`/exiting. The 3-finger stop (code lock
+  still applies) ends the whole session. `-shot motion` shows the setup with the row on.
 - `ZaCamApp.swift`: setup screen (live preview, pick camera/quality, a 3x2 grid of covers, a code lock row, big
   "ابدأ التسجيل"). Recording only starts when the owner presses record. The cover is ONE enum `Cover`
   (black, battery, clock, picture, game, web), saved in UserDefaults `zacamCover`. Only `.black` sets brightness 0;
