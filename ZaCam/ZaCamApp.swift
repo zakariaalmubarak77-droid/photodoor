@@ -35,6 +35,7 @@ final class CamModel: ObservableObject {
     @Published var recording = false
     @Published var front = false
     @Published var quality = 2160
+    @Published var fps = 30
     @Published var denied = false
     @Published var failed = false
     @Published var saving = false
@@ -44,6 +45,8 @@ final class CamModel: ObservableObject {
     @Published var gameKind: GameKind = .bubbles
     @Published var pin: String = UserDefaults.standard.string(forKey: "zacamPin") ?? ""
     @Published var askingPin = false          // the stop code pad is up
+    @Published var liveOn = UserDefaults.standard.bool(forKey: "zacamLive")   // watch the camera live from a second phone
+    @Published var motionOn = UserDefaults.standard.bool(forKey: "zacamMotion") // record only while something moves / the light changes
 
     let shot: String?
     private var booted = false
@@ -58,7 +61,8 @@ final class CamModel: ObservableObject {
         rec.demo = true
         #endif
         if args.contains("-demo") || shot != nil { rec.demo = true }
-        front = rec.front; quality = rec.quality
+        front = rec.front; quality = rec.quality; fps = rec.fps
+        if quality == 2160 && fps > 60 { fps = 60; rec.setFps(60) }   // 4K is 30/60 only
         if let d = try? Data(contentsOf: coverURL), let img = UIImage(data: d) { coverImage = img }
         cover = Cover(rawValue: UserDefaults.standard.string(forKey: "zacamCover") ?? "") ?? .black
         if cover == .picture && coverImage == nil { cover = .black }
@@ -74,6 +78,8 @@ final class CamModel: ObservableObject {
             rec.prepare { ok in
                 DispatchQueue.main.async {
                     if !ok, Recorder.permission == .denied || Recorder.permission == .restricted { self.denied = true }
+                    if ok, self.liveOn { self.rec.setLive(true) }
+                    if ok, self.motionOn { self.rec.setMotion(true) }
                 }
             }
         case "setup":   rec.prepare { _ in }
@@ -87,6 +93,8 @@ final class CamModel: ObservableObject {
         case "game":    gameKind = .bubbles; showShot(.game)
         case "g2048":   gameKind = .numbers; Numbers2048.shared.restart(); showShot(.game)
         case "web":     showShot(.web)
+        case "live":    liveOn = true; rec.prepare { _ in }
+        case "motion":  motionOn = true; rec.prepare { _ in }
         case "pin":     pin = "1234"; showShot(.black); askingPin = true
         case "controls": screen = .controls; recording = true; elapsed = 73
         case "saved":   screen = .saved
@@ -99,7 +107,13 @@ final class CamModel: ObservableObject {
     // MARK: setup actions
 
     func flip() { rec.switchCamera(); front = rec.front }
-    func setQuality(_ q: Int) { rec.setQuality(q); quality = q }
+    func setQuality(_ q: Int) {
+        rec.setQuality(q); quality = q
+        if !fpsOptions.contains(fps) { setFps(60) }   // 4K tops out at 60
+    }
+    func setFps(_ f: Int) { rec.setFps(f); fps = f }
+    /// Frame rates the chosen resolution supports (4K: 30/60; 1080p & 720p also 120/240 slow-motion).
+    var fpsOptions: [Int] { quality == 2160 ? [30, 60] : [30, 60, 120, 240] }
 
     func setCover(_ c: Cover) {
         cover = c
@@ -128,6 +142,21 @@ final class CamModel: ObservableObject {
         UserDefaults.standard.set(p, forKey: "zacamPin")
     }
 
+    func setMotion(_ on: Bool) {
+        motionOn = on
+        UserDefaults.standard.set(on, forKey: "zacamMotion")
+        rec.setMotion(on)
+    }
+
+    func setLive(_ on: Bool) {
+        liveOn = on
+        UserDefaults.standard.set(on, forKey: "zacamLive")
+        rec.setLive(on)
+    }
+
+    /// The address to open on the second phone, e.g. "http://192.168.1.5:8081". Empty when not on Wi-Fi.
+    var liveAddress: String { LiveServer.shared.address }
+
     // MARK: recording
 
     func startRecording() {
@@ -139,12 +168,19 @@ final class CamModel: ObservableObject {
                 self.elapsed = 0
                 self.screen = .cover
                 self.applyScreen()
+                if self.liveOn {
+                    LiveServer.shared.pin = self.pin
+                    LiveServer.shared.streaming = true
+                    LiveServer.shared.start()
+                }
                 self.timer?.invalidate()
                 self.timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in if self.recording { self.elapsed += 1 } }
             } else {
                 self.recording = false
                 self.screen = .setup
                 self.failed = true
+                LiveServer.shared.streaming = false
+                LiveServer.shared.stop()
                 self.restoreBrightness()
                 UIApplication.shared.isIdleTimerDisabled = false
             }
@@ -190,6 +226,8 @@ final class CamModel: ObservableObject {
         timer?.invalidate()
         recording = false
         saving = true
+        LiveServer.shared.streaming = false
+        LiveServer.shared.stop()
         restoreBrightness()
         screen = .controls
         rec.stopAndSave()
@@ -472,6 +510,12 @@ struct SetupView: View {
                     Text("4K").tag(2160); Text("1080p").tag(1080); Text("720p").tag(720)
                 }.pickerStyle(.segmented)
 
+                Picker("", selection: Binding(get: { m.fps }, set: { m.setFps($0) })) {
+                    ForEach(m.fpsOptions, id: \.self) { f in
+                        Text(f >= 120 ? "\(f)‏ بطيء" : "\(f) إطار").tag(f)
+                    }
+                }.pickerStyle(.segmented)
+
                 Text("ايش يظهر على الشاشة وهو يسجّل").font(.system(size: 14, weight: .semibold))
                     .foregroundColor(Color(white: 0.75)).frame(maxWidth: .infinity, alignment: .trailing)
 
@@ -488,6 +532,8 @@ struct SetupView: View {
                 }
 
                 pinRow
+                motionRow
+                liveRow
 
                 if m.denied {
                     Button("إذن الكاميرا مرفوض — افتح الإعدادات") {
@@ -554,6 +600,47 @@ struct SetupView: View {
             if !m.pin.isEmpty {
                 Text("اللي يمسك جوالك ما يقدر يوقف التسجيل إلا بالرمز.")
                     .font(.system(size: 12)).foregroundColor(Color(white: 0.55)).frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+    }
+
+    var motionRow: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "sensor.tag.radiowaves.forward").foregroundColor(m.motionOn ? zaccent : Color(white: 0.6))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("سجّل على الحركة بس").font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+                Text("يصوّر لما يتحرّك شي أو يتغيّر الضوء، ويوقف بعد ٥ دقايق هدوء").font(.system(size: 12)).foregroundColor(Color(white: 0.6))
+            }
+            Spacer()
+            Toggle("", isOn: Binding(get: { m.motionOn }, set: { m.setMotion($0) })).labelsHidden().tint(zaccent)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Color(white: 0.12)))
+    }
+
+    var liveRow: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 12) {
+                Image(systemName: "wifi").foregroundColor(m.liveOn ? zaccent : Color(white: 0.6))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("بث مباشر للجوال الثاني").font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+                    Text("شوف الكاميرا وتحكّم بالزوم من جوال ثاني").font(.system(size: 12)).foregroundColor(Color(white: 0.6))
+                }
+                Spacer()
+                Toggle("", isOn: Binding(get: { m.liveOn }, set: { m.setLive($0) })).labelsHidden().tint(zaccent)
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color(white: 0.12)))
+            if m.liveOn {
+                let addr = m.liveAddress
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text("على نفس الواي فاي، افتح بالجوال الثاني:").font(.system(size: 12)).foregroundColor(Color(white: 0.6))
+                    Text(addr.isEmpty ? "صِل الواي فاي أول" : "\(addr)/\(m.pin.isEmpty ? "" : "?k=\(m.pin)")")
+                        .font(.system(size: 15, weight: .bold).monospaced()).foregroundColor(zaccent)
+                        .environment(\.layoutDirection, .leftToRight)
+                        .textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
     }

@@ -23,12 +23,12 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project PhotoDoor.xcodeproj -scheme PhotoDoor -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error:|warning: unre|BUILD|\*\*" || true
-          test -d build/Build/Products/Release-iphoneos/PhotoDoor.app
+          test -f build/Build/Products/Release-iphoneos/PhotoDoor.app/PhotoDoor   # real binary, not an empty shell
       - name: Build ZaCam
         run: |
           set -o pipefail
           xcodebuild -project PhotoDoor.xcodeproj -scheme ZaCam -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee zacam-build.log | grep -E "error:|warning: unre|BUILD|\*\*" || true
-          test -d build/Build/Products/Release-iphoneos/ZaCam.app
+          test -f build/Build/Products/Release-iphoneos/ZaCam.app/ZaCam   # real binary, not an empty shell
       - name: Package IPA
         run: |
           mkdir Payload
@@ -138,7 +138,7 @@ jobs:
             xcrun simctl bootstatus "$UDID" -b
           fi
           xcrun simctl install "$UDID" "$APP"
-          for s in setup battery clock image game g2048 web pin controls saved denied; do
+          for s in setup battery clock image game g2048 web live motion pin controls saved denied; do
             xcrun simctl terminate "$UDID" com.zakaria.zacam || true
             xcrun simctl launch "$UDID" com.zakaria.zacam -shot $s
             sleep 5

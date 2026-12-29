@@ -97,10 +97,35 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
 
 ## ZaCam (second app, same repo)
 - Target `ZaCam` in `project.yml`, code in `ZaCam/`, bundle id `com.zakaria.zacam`, published to `dist` as `ZaCam.ipa`.
-- On-phone video recorder (rebuilt 20 Dec 2026, was a laptop-streamed camera before). No server, no Bonjour, no laptop page.
-- `Recorder` (Camera.swift): AVCaptureSession + AVCaptureMovieFileOutput, video only (NO audio, no torch/flash), front/back,
-  quality 4K/1080p/720p. Records to a temp .mov, then saves to the Photos library (add-only permission). On background it
+- On-phone video recorder (rebuilt 20 Dec 2026, was a laptop-streamed camera before). No Bonjour, no laptop gallery page.
+  Live view (2.6): an OPTIONAL plain HTTP server (`Live.swift`, `LiveServer`, port 8081) lets a second phone on the same
+  Wi-Fi watch the camera live in a browser and change the zoom. Off by default (`zacamLive`), switched on in setup; starts
+  only while recording with it on. No Bonjour (plain listener needs no local-network permission, like PhotoDoor's 8080).
+  `Recorder` adds an `AVCaptureVideoDataOutput` ONLY when `liveWanted` (kept off the session otherwise so 4K recording is
+  untouched); the delegate makes a small (~480px, q0.4) JPEG ~10fps into `LiveServer`. The page polls `/f.jpg`, and
+  a zoom slider + presets POST `/zoom?v=<uiX>` → `Recorder.setUIZoom`, and a focus slider + تلقائي/بعيد buttons POST
+  `/focus?v=<0..1|a>` → `Recorder.setFocus` (lock the lens near…far, or `a` = continuous autofocus — lets the owner force
+  focus past a near obstruction). Live frames are ~720px q0.5 JPEG. Code-lock PIN, if set, gates the
+  page via `?k=<pin>`. The server never touches the Photos library or the saved file.
+- `Recorder` (Camera.swift): AVCaptureSession + AVCaptureMovieFileOutput, video only (NO audio, no torch/flash), front/back.
+  Multi-lens (2.7): uses `builtInTripleCamera`→dualWide→dual→wide so one zoom spans 0.5×/1×/3× with real optical lens
+  switching. Format is chosen by resolution + fps (`applyFormatLocked`, `sessionPreset = .inputPriority`): 4K@30/60,
+  1080p/720p also @120/240 slow-motion (`fps`, `zacamFPS`; `fpsOptions` limits 4K to 30/60). IMPORTANT: at 30 fps a plain
+  resolution PRESET is used (not an activeFormat override) so the triple camera keeps REAL optical lens switching; only
+  60/120/240 force an activeFormat (which can fall back to digital zoom). `computeZoomLocked` also sets continuous
+  auto-focus/-exposure so zoom/lens-switch stays sharp; `setFocus(pos)` locks the lens (0 near … 1 far) or `-1` = auto.
+  Zoom is driven in UI "×" units via `setUIZoom` (anchored at the first lens switch-over = 1×; `zoomMinX`/`zoomMaxX` sent
+  to `LiveServer` for the live page's slider). Records to a temp .mov, then saves to the Photos library (add-only permission). On background it
   stops and saves so nothing is lost.
+- Motion mode (Camera.swift + `motionRow`, 2.8, owner asked): record ONLY while something moves in front of the camera
+  or the light changes, then keep recording `tailSeconds` (300s = 5 min) after the last event, save that clip and keep
+  watching for the next. Toggle `zacamMotion`. The `dataOutput` frame stream (shared with live) is attached when
+  `liveWanted || motionWanted`; `analyseMotion` renders a 32×24 grayscale thumbnail per frame (~10fps) and compares it
+  to the previous one — `frac`>0.045 of cells changed OR average brightness shift (`avgDiff`)>10 counts as an event
+  (so a moving object AND a light change both trigger). In motion mode `start()` only ARMS (shows the cover, no movie);
+  `beginSegment`/`endSegmentKeepWatching` start/stop each clip; `didFinishRecordingTo` saves the clip and, when it ended
+  on the quiet timer (not the owner's stop), `reArm`s instead of calling `onSaved`/exiting. The 3-finger stop (code lock
+  still applies) ends the whole session. `-shot motion` shows the setup with the row on.
 - `ZaCamApp.swift`: setup screen (live preview, pick camera/quality, a 3x2 grid of covers, a code lock row, big
   "ابدأ التسجيل"). Recording only starts when the owner presses record. The cover is ONE enum `Cover`
   (black, battery, clock, picture, game, web), saved in UserDefaults `zacamCover`. Only `.black` sets brightness 0;
@@ -112,7 +137,7 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   Code lock (2.5): a 4-digit code in UserDefaults `zacamPin`; when set, `requestStop()` shows `PinPad` and only the right
   code stops, saves to Photos and `exit(0)`s. Wrong code or "إلغاء" goes back to the cover, still recording.
   iOS still shows the green camera dot and stops the camera when locked.
-- `-shot setup|cover|battery|clock|image|game|g2048|web|pin|controls|saved|denied` drives the workflow screenshots; `-demo`/simulator skip the real camera.
+- `-shot setup|cover|battery|clock|image|game|g2048|web|live|pin|controls|saved|denied` drives the workflow screenshots; `-demo`/simulator skip the real camera.
 - CamRoot keeps ONE `CameraPreview` mounted for setup/cover/controls (the cover view draws black or the picture on top); removing the preview when switching to the black cover was interrupting the 4K recording after a few frames (fixed 2.2). Background no longer force-stops; iOS stops the camera itself and the delegate saves.
 
 ## Picsart API
