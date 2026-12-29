@@ -33,6 +33,12 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   cleared after each result (the new image re-uploads when next needed). `Engine.uploadURL` / `.image`
   (edit/draw from URLs, no re-upload) / `.text` are the new entry points.
 - `Sources/EditorScreen.swift` — the editor (AI, adjust, filters, crop, background, text, draw, frame).
+  v17.0 adds four AI tools (owner asked): three one-tap fixed-prompt tools — cartoon/anime (`cartoon`), colorize
+  old photos (`colorize`), face beautify (`beautify`), each an `AITool` with `needsPrompt:false` whose English
+  instruction is shaped in `EditorScreen.callAI` and run through `.editBanana` (Nano Banana 3) — and a magic eraser:
+  the owner paints over what to remove in the draw tab, taps «ممحاة سحرية — امسح المرسوم», and `eraseStrokes()` bakes
+  the strokes as a bright-magenta mask (`FX.withStrokes`) and sends it to the edit model to delete+inpaint. Home card
+  `erase` (start code `erase`) opens the editor straight into the draw tab with a hint.
 - `Sources/Filters.swift` — on-device image tools (Core Image, Vision).
 - `Sources/AI.swift` — Picsart API Platform client and model list with prices.
 - `Sources/Seal.swift` — values that must not be readable in the app file (relay URL, relay code, Wi-Fi PIN,

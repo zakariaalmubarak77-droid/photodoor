@@ -31,8 +31,12 @@ struct AITool: Identifiable, Hashable {
                               placeholder: "كيف تريد الدمج؟",
                               suggestions: ["Put the person from picture 1 into the scene of picture 2", "Combine both pictures into one natural photo", "Dress the person in picture 1 with the clothes from picture 2"],
                               models: [.editBanana, .editGrok])
+    // Fixed-prompt one-tap tools: the English instruction is shaped in EditorScreen.callAI, so no typing.
+    static let cartoon = AITool(id: "cartoon", title: "كرتون/أنمي", icon: "theatermasks.fill", price: "$0.04", models: [.editBanana])
+    static let colorize = AITool(id: "colorize", title: "تلوين قديمة", icon: "paintpalette.fill", price: "$0.04", models: [.editBanana])
+    static let beautify = AITool(id: "beautify", title: "تجميل الوجه", icon: "face.smiling.inverse", price: "$0.04", models: [.editBanana])
 
-    static let all: [AITool] = [.removeBG, .enhance, .edit, .background, .upscale, .makeup, .merge]
+    static let all: [AITool] = [.removeBG, .enhance, .edit, .background, .upscale, .makeup, .merge, .cartoon, .colorize, .beautify]
     static func find(_ id: String) -> AITool? { all.first { $0.id == id } }
 }
 
@@ -107,6 +111,8 @@ enum Catalog {
         for t in AITool.all {
             out.append(Launch(id: "ai-" + t.id, title: t.title, icon: t.icon, price: t.price, start: "ai:" + t.id, split: true, art: { Art.tool(t.id) }))
         }
+        // Magic eraser: paint over what to remove in the draw tab, then tap erase (handled in EditorScreen).
+        out.append(Launch(id: "erase", title: "ممحاة سحرية", icon: "wand.and.stars.inverse", price: "$0.04", start: "erase", split: true, art: { Art.tool("erase") }))
         return out
     }()
 
@@ -532,7 +538,7 @@ struct SettingsScreen: View {
             ScrollView {
                 VStack(spacing: 16) {
                     lookCard
-                    Text("PhotoDoor 16.1")
+                    Text("PhotoDoor 17.0")
                         .font(.footnote)
                         .foregroundColor(Theme.sub)
                         .padding(.top, 4)

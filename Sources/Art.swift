@@ -289,6 +289,20 @@ enum Art {
                     UIBezierPath(roundedRect: CGRect(x: 425, y: 232, width: 90, height: 30), cornerRadius: 15).fill()
                 }
                 return split(before, scene(s, .mountains, nil))
+            case "cartoon":
+                var a = FX.Adjust()
+                a.saturation = 1.9
+                a.contrast = 1.4
+                return split(base, FX.adjusted(base, a))
+            case "colorize":
+                var a = FX.Adjust()
+                a.saturation = 0
+                return split(FX.adjusted(base, a), base)
+            case "beautify":
+                let tone: Back = .plain(0xF7E6EA)
+                return split(scene(s, tone, Person(scale: 2.0, lift: 0.04)), scene(s, tone, Person(makeup: true, scale: 2.0, lift: 0.04)))
+            case "erase":
+                return split(base, scene(s, .park, nil))
             default:
                 return base
             }

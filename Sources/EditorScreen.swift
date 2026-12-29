@@ -797,6 +797,11 @@ struct EditorView: View {
                 applyButton("تثبيت", enabled: !strokes.isEmpty) { burnStrokes() }
             }
             .padding(.horizontal, 14)
+            HStack(spacing: 10) {
+                pill("🪄 ممحاة سحرية — امسح المرسوم", "wand.and.stars") { eraseStrokes() }
+                Spacer()
+            }
+            .padding(.horizontal, 14)
         }
     }
 
@@ -889,6 +894,9 @@ struct EditorView: View {
         } else if start == "bgop:blur" {
             select("background")
             runLocalThrowing("تمويه الخلفية…") { try FX.blurredBackground($0) }
+        } else if start == "erase" {
+            select("draw")
+            note = "لوّن فوق الشي يلي بدك تشيلو، بعدين اضغط «امسح»"
         }
     }
 
@@ -999,6 +1007,39 @@ struct EditorView: View {
         runLocal("تثبيت الرسم…") { FX.withStrokes($0, strokes: s) }
     }
 
+    /// Magic eraser: the strokes the owner painted mark what to delete. Bake them as a bright
+    /// magenta mask, then let the edit model remove the covered objects and fill the background.
+    private func eraseStrokes() {
+        guard let c = current, !busy else { return }
+        if strokes.isEmpty { return }
+        if KeyStore.load().isEmpty { fail("تواصل مع المطوّر."); return }
+        let mark = UIColor(red: 1, green: 0, blue: 1, alpha: 1)
+        let masked = strokes.map { FX.Stroke(points: $0.points, color: mark, widthFraction: max($0.widthFraction, 0.03)) }
+        let marked = FX.withStrokes(c, strokes: masked)
+        strokes = []
+        busy = true
+        busyText = "محو…"
+        note = ""
+        let prompt = "The bright magenta (hot pink) brush marks in this image cover objects that must be deleted. Remove everything underneath the magenta marks and realistically reconstruct the area using the surrounding background, matching its lighting, texture, colors and perspective. Do not leave any magenta color or any trace of the removed objects. Keep the rest of the photo exactly the same. Output a clean, natural photo."
+        Task {
+            let progress: (String) -> Void = { t in DispatchQueue.main.async { busyText = t } }
+            do {
+                let result = try await Engine.shared.run(model: .editBanana, images: [marked], prompt: prompt, progress: progress)
+                let cost = result.credits ?? 0
+                busy = false
+                push(result.image)
+                unsaved = false
+                Works.shared.addSpend(cost)
+                Works.shared.add(image: result.image, title: "ممحاة سحرية", cost: cost)
+                note = "تم ✓"
+                Haptic.done()
+            } catch {
+                busy = false
+                fail(error.localizedDescription)
+            }
+        }
+    }
+
     // MARK: local ops
 
     private func runLocal(_ text: String, _ op: @escaping (UIImage) -> UIImage) {
@@ -1070,6 +1111,15 @@ struct EditorView: View {
         var prompt = prompt
         if tool.id == "makeup", let p = prompt, !p.isEmpty {
             prompt = "Apply this makeup look to the person's face. Keep the same identity, hairstyle, clothes, pose and background; change only the makeup: " + p
+        }
+        if tool.id == "cartoon" {
+            prompt = "Redraw this exact photo as a clean, high-quality cartoon / anime illustration. Keep the same people, faces, pose, clothes and composition clearly recognizable. Use smooth cel-shading, bold clean outlines and bright vibrant colors. Make it a flattering, polished stylization, not a rough sketch."
+        }
+        if tool.id == "colorize" {
+            prompt = "Colorize this old black-and-white or faded photo with realistic, natural colors. Give lifelike skin tones and natural colors for clothing and the background, and restore faded contrast and detail. Keep every person and every detail exactly the same; only add natural color, do not change the composition or identities."
+        }
+        if tool.id == "beautify" {
+            prompt = "Apply a subtle, natural beauty retouch to the face(s) in this photo: even out and smooth the skin while keeping realistic texture, gently reduce blemishes, lightly brighten the eyes and teeth, and improve the lighting. Keep the exact same identity, facial features, pose, hair, clothes and background. The result must look natural and real, never plastic or over-smoothed."
         }
         do {
             return try await Engine.shared.run(model: model, images: images, prompt: prompt, progress: progress)
