@@ -202,7 +202,7 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
                 if pos < 0 {
                     if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
                 } else if device.isLockingFocusWithCustomLensPositionSupported {
-                    device.setFocusModeLockedWithLensPosition(Float(min(1, max(0, pos))), completionHandler: nil)
+                    device.setFocusModeLocked(lensPosition: Float(min(1, max(0, pos))), completionHandler: nil)
                 }
                 device.unlockForConfiguration()
             } catch {}
