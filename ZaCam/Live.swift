@@ -41,6 +41,8 @@ final class LiveServer {
     var streaming = false
     /// Called when the viewer on the other phone asks to change the zoom, in UI "×" units.
     var onZoom: (CGFloat) -> Void = { _ in }
+    /// Called to set focus: a value < 0 means auto (continuous), 0…1 means locked from near (0) to far (1).
+    var onFocus: (Double) -> Void = { _ in }
     /// The camera's zoom range in UI "×" units (set by the recorder), so the page's slider spans the real lenses.
     var zoomMinX: Double = 1
     var zoomMaxX: Double = 1
@@ -128,6 +130,12 @@ final class LiveServer {
             guard ok else { send(c, "403 Forbidden", "text/plain", Data("no".utf8)); return }
             if let v = q["v"], let f = Double(v) { onZoom(CGFloat(f)) }
             send(c, "200 OK", "text/plain", Data("ok".utf8))
+        case "/focus":
+            guard ok else { send(c, "403 Forbidden", "text/plain", Data("no".utf8)); return }
+            if let v = q["v"] {
+                if v == "a" { onFocus(-1) } else if let f = Double(v) { onFocus(f) }
+            }
+            send(c, "200 OK", "text/plain", Data("ok".utf8))
         case "/":
             if !ok { send(c, "200 OK", "text/html; charset=utf-8", Data(Self.login.utf8)); return }
             send(c, "200 OK", "text/html; charset=utf-8", Data(page(k: q["k"] ?? "").utf8))
@@ -165,10 +173,21 @@ final class LiveServer {
         #zp button{font:700 15px -apple-system;color:#fff;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.25);
         padding:7px 13px;border-radius:12px}
         #zp button.on{background:#B128C7;border-color:#B128C7}
+        #fz{display:flex;flex-direction:column;align-items:center;gap:8px;width:100%}
+        #fl{color:#fff;font:700 14px -apple-system;background:rgba(0,0,0,.55);padding:3px 12px;border-radius:14px}
+        #fr{width:100%;max-width:520px;height:30px;accent-color:#2ea0ff}
+        #fp{display:flex;gap:8px}
+        #fp button{font:700 14px -apple-system;color:#fff;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.25);
+        padding:6px 13px;border-radius:12px}
+        #fp button.on{background:#2ea0ff;border-color:#2ea0ff}
         </style></head><body>
         <div id="b"><span class="d"></span>مباشر</div>
         <img id="v"><div id="m">في انتظار الصورة…</div>
-        <div id="z"><div id="zl">1.0×</div>
+        <div id="z">
+        <div id="fz"><span id="fl">التركيز: تلقائي</span>
+        <input id="fr" type="range" min="0" max="1" step="0.02" value="1">
+        <div id="fp"><button data-f="a">تلقائي</button><button data-f="1">بعيد</button></div></div>
+        <div id="zl">1.0×</div>
         <input id="zr" type="range" min="\(String(format: "%.2f", zoomMinX))" max="\(String(format: "%.2f", zoomMaxX))" step="0.1" value="1">
         <div id="zp"></div></div>
         <script>
@@ -189,6 +208,14 @@ final class LiveServer {
         var b=document.createElement('button');b.textContent=val+'×';b.dataset.v=val;
         b.onclick=function(){go(val);};zp.appendChild(b);});
         go(1);
+        var fr=document.getElementById('fr'), fl=document.getElementById('fl'), fp=document.getElementById('fp');
+        function fmark(sel){[].forEach.call(fp.children,function(b){b.className=(b.dataset.f===sel)?'on':'';});}
+        function fsend(val){fetch('/focus?k='+k+'&v='+val);}
+        fr.oninput=function(){fl.textContent='التركيز: يدوي';fmark('');fsend((+this.value).toFixed(2));};
+        [].forEach.call(fp.children,function(b){b.onclick=function(){
+        if(b.dataset.f==='a'){fl.textContent='التركيز: تلقائي';fmark('a');fsend('a');}
+        else{fr.value=1;fl.textContent='التركيز: بعيد';fmark('1');fsend('1');}};});
+        fmark('a');
         </script></body></html>
         """
     }

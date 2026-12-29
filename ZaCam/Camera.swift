@@ -135,6 +135,14 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
 
     /// Pick the device format that matches the chosen resolution and reaches the chosen fps (4K60, 1080p240, …).
     private func applyFormatLocked(_ device: AVCaptureDevice) {
+        // At 30 fps, a plain resolution preset keeps the triple camera's REAL optical zoom (lens switching).
+        // Only high frame rates (60/120/240) need an explicit format, which can fall back to digital zoom.
+        if fps <= 30 {
+            let preset: AVCaptureSession.Preset = quality == 2160 ? .hd4K3840x2160
+                                                 : (quality == 1080 ? .hd1920x1080 : .hd1280x720)
+            if session.canSetSessionPreset(preset) { session.sessionPreset = preset; return }
+        }
+        session.sessionPreset = .inputPriority
         let target = dims(for: quality)
         let want = Double(fps)
         var best: AVCaptureDevice.Format?
@@ -175,8 +183,30 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
         do {
             try device.lockForConfiguration()
             device.videoZoomFactor = max(minDev, min(anchorZoom, maxDev))
+            // Keep the picture sharp by itself, and re-focus after a lens switch while zooming.
+            if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+            if device.isSmoothAutoFocusSupported { device.isSmoothAutoFocusEnabled = true }
+            if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
             device.unlockForConfiguration()
         } catch {}
+    }
+
+    /// Set from the live page: pos < 0 = automatic focus; 0…1 = lock focus from nearest (0) to farthest (1).
+    /// Lets the owner force focus onto the far scene (e.g. past a small opening the phone hides behind).
+    func setFocus(_ pos: Double) {
+        if demo { return }
+        sessionQueue.async {
+            guard let device = self.videoInput?.device else { return }
+            do {
+                try device.lockForConfiguration()
+                if pos < 0 {
+                    if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+                } else if device.isLockingFocusWithCustomLensPositionSupported {
+                    device.setFocusModeLockedWithLensPosition(Float(min(1, max(0, pos))), completionHandler: nil)
+                }
+                device.unlockForConfiguration()
+            } catch {}
+        }
     }
 
     func switchCamera() {
@@ -196,6 +226,7 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
     func setLive(_ on: Bool) {
         liveWanted = on
         LiveServer.shared.onZoom = { [weak self] x in self?.setUIZoom(Double(x)) }
+        LiveServer.shared.onFocus = { [weak self] p in self?.setFocus(p) }
         if demo { return }
         sessionQueue.async {
             self.session.beginConfiguration()
@@ -274,9 +305,9 @@ final class Recorder: NSObject, ObservableObject, AVCaptureFileOutputRecordingDe
         guard w > 1 else { return }
         if motionOn { analyseMotion(ci, now: now) }
         if liveOn {
-            let scaled = ci.transformed(by: CGAffineTransform(scaleX: 480 / w, y: 480 / w))
+            let scaled = ci.transformed(by: CGAffineTransform(scaleX: 720 / w, y: 720 / w))
             if let cg = ciContext.createCGImage(scaled, from: scaled.extent),
-               let d = UIImage(cgImage: cg).jpegData(compressionQuality: 0.4) { LiveServer.shared.setFrame(d) }
+               let d = UIImage(cgImage: cg).jpegData(compressionQuality: 0.5) { LiveServer.shared.setFrame(d) }
         }
     }
 

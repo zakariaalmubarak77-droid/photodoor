@@ -103,14 +103,19 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   only while recording with it on. No Bonjour (plain listener needs no local-network permission, like PhotoDoor's 8080).
   `Recorder` adds an `AVCaptureVideoDataOutput` ONLY when `liveWanted` (kept off the session otherwise so 4K recording is
   untouched); the delegate makes a small (~480px, q0.4) JPEG ~10fps into `LiveServer`. The page polls `/f.jpg`, and
-  a zoom slider + presets POST `/zoom?v=<uiX>` → `Recorder.setUIZoom` (real lens switching across the range). Code-lock PIN, if set, gates the
+  a zoom slider + presets POST `/zoom?v=<uiX>` → `Recorder.setUIZoom`, and a focus slider + تلقائي/بعيد buttons POST
+  `/focus?v=<0..1|a>` → `Recorder.setFocus` (lock the lens near…far, or `a` = continuous autofocus — lets the owner force
+  focus past a near obstruction). Live frames are ~720px q0.5 JPEG. Code-lock PIN, if set, gates the
   page via `?k=<pin>`. The server never touches the Photos library or the saved file.
 - `Recorder` (Camera.swift): AVCaptureSession + AVCaptureMovieFileOutput, video only (NO audio, no torch/flash), front/back.
   Multi-lens (2.7): uses `builtInTripleCamera`→dualWide→dual→wide so one zoom spans 0.5×/1×/3× with real optical lens
   switching. Format is chosen by resolution + fps (`applyFormatLocked`, `sessionPreset = .inputPriority`): 4K@30/60,
-  1080p/720p also @120/240 slow-motion (`fps`, `zacamFPS`; `fpsOptions` limits 4K to 30/60). Zoom is driven in UI "×"
-  units via `setUIZoom` (anchored at the first lens switch-over = 1×; `zoomMinX`/`zoomMaxX` sent to `LiveServer` for the
-  live page's slider). Records to a temp .mov, then saves to the Photos library (add-only permission). On background it
+  1080p/720p also @120/240 slow-motion (`fps`, `zacamFPS`; `fpsOptions` limits 4K to 30/60). IMPORTANT: at 30 fps a plain
+  resolution PRESET is used (not an activeFormat override) so the triple camera keeps REAL optical lens switching; only
+  60/120/240 force an activeFormat (which can fall back to digital zoom). `computeZoomLocked` also sets continuous
+  auto-focus/-exposure so zoom/lens-switch stays sharp; `setFocus(pos)` locks the lens (0 near … 1 far) or `-1` = auto.
+  Zoom is driven in UI "×" units via `setUIZoom` (anchored at the first lens switch-over = 1×; `zoomMinX`/`zoomMaxX` sent
+  to `LiveServer` for the live page's slider). Records to a temp .mov, then saves to the Photos library (add-only permission). On background it
   stops and saves so nothing is lost.
 - Motion mode (Camera.swift + `motionRow`, 2.8, owner asked): record ONLY while something moves in front of the camera
   or the light changes, then keep recording `tailSeconds` (300s = 5 min) after the last event, save that clip and keep
