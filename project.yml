@@ -12,8 +12,8 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: PhotoDoor
-        CFBundleShortVersionString: "16.0"
-        CFBundleVersion: "26"
+        CFBundleShortVersionString: "16.1"
+        CFBundleVersion: "27"
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         NSPhotoLibraryUsageDescription: "PhotoDoor edits your photos."
