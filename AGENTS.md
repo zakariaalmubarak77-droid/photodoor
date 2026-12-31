@@ -39,7 +39,16 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   the owner paints over what to remove in the draw tab, taps «ممحاة سحرية — امسح المرسوم», and `eraseStrokes()` bakes
   the strokes as a bright-magenta mask (`FX.withStrokes`) and sends it to the edit model to delete+inpaint. Home card
   `erase` (start code `erase`) opens the editor straight into the draw tab with a hint.
+  v17.1 (owner asked): (1) a before/after COMPARE SLIDER — the top-bar `compareButton` now toggles `compareMode` (was
+  press-and-hold peek); when on, `compareSlider` shows the edited photo with the original masked to the left of a
+  draggable divider (drag anywhere to move it), labelled قبل/بعد. Free, on-device. (2) a festive FILTERS category
+  «مناسبات» (`EditorCategory` id `festive`, `presetPanel(FX.festive)`), reached from the editor tab, from the home
+  «مناسبات 🎉» row (`Catalog.festive`, first section), or start code `festive:<id>`.
 - `Sources/Filters.swift` — on-device image tools (Core Image, Vision).
+  v17.1 festive looks (`FX.festive`, drawn in code, no bundled images, free): snow, xmas (lights+snow), fireworks,
+  gold (bokeh+sparkle), confetti. `FX.filtered` intercepts the festive ids (`festiveIDs`) and routes to `FX.festive(_:id:)`,
+  which overlays Core Graphics art with a deterministic `Seeded` RNG, so the same effects/thumbnail pipeline (and
+  `effect:`/`festive:` start codes, `Art.filter`) all work unchanged.
 - `Sources/AI.swift` — Picsart API Platform client and model list with prices.
 - `Sources/Seal.swift` — values that must not be readable in the app file (relay URL, relay code, Wi-Fi PIN,
   Keychain service names; and via `Seal.str`/`Seal.unsealB64`: the Picsart host + upload URLs, every AI model id,
@@ -69,6 +78,12 @@ The owner is not a programmer: explain what you changed in short, simple Arabic 
   switch in Settings. Request handling talks to a `Conn` protocol (not NWConnection directly), so the exact same
   handler serves both the Wi-Fi listener (`LocalConn`) and the internet relay (`HubConn`). The gallery's fetch paths
   are RELATIVE so the same page works at `/` (Wi-Fi) and at `/d/<id>/` (relay).
+  v17.1 (owner asked): the background keep-alive (`Awaken`) now TURNS ITSELF OFF after 24h (`maxAliveHours`) so a phone
+  left running remotely stops draining its battery. `Awaken.start()` records `startedAt`; the watchdog `expire()`s once
+  24h pass (sets `expired`, stops the loop → iOS suspends the app). Opening the app calls `Awaken.shared.wake()` (wired
+  in `App.swift`'s scenePhase `.active`), which clears `expired` and begins a fresh 24h stretch. Trade-off the owner
+  accepted: after 24h untouched, remote access stops until someone opens the app on that phone (iOS cannot wake a
+  sideloaded app remotely — no push). There is still NO on/off UI in the app.
 - `Sources/RemoteShare.swift` — "صوري خارج البيت": reach the phone's photos over the internet, not just home Wi-Fi.
   The phone keeps ONE outgoing WebSocket (`Conduit`) to a relay the owner hosts for free; the relay forwards each
   laptop request over it, and `Hub.handleRelay` runs the normal handler and streams the reply back. Stateless:

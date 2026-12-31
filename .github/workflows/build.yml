@@ -72,7 +72,7 @@ jobs:
           xcrun simctl privacy "$UDID" grant all com.pixelstudio.photodoor || true
           xcrun simctl privacy "$UDID" grant photos com.pixelstudio.photodoor || true
           mkdir shots
-          for s in chat picker-ai editor-filters home home-2 home-3 home-ai home-draw works library albums picker multipick collage generate settings remote new search catalog catalog-bg editor-ai editor-effects editor-background editor-draw start-effect:CIComicEffect canvas home-dark home-draw-dark collage-dark new-dark catalog-bg-dark; do
+          for s in chat picker-ai editor-filters home home-2 home-3 home-ai home-draw works library albums picker multipick collage generate settings remote new search catalog catalog-bg editor-ai editor-effects editor-festive editor-background editor-draw start-effect:CIComicEffect start-festive:fireworks canvas home-dark home-draw-dark collage-dark new-dark catalog-bg-dark; do
             xcrun simctl terminate "$UDID" com.pixelstudio.photodoor || true
             xcrun simctl launch "$UDID" com.pixelstudio.photodoor -shot $s
             sleep 6

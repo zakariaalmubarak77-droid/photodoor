@@ -176,7 +176,11 @@ enum Catalog {
         Launch(id: "effect-" + p.id, title: p.title, icon: "wand.and.rays", price: free, start: "effect:" + p.id, art: { Art.filter(p.id) })
     })
 
-    static let sections: [CatalogSection] = [backgrounds, cutouts, effects, frames, filters]
+    static let festive = CatalogSection(id: "festive", title: "مناسبات 🎉", items: FX.festive.map { p in
+        Launch(id: "festive-" + p.id, title: p.title, icon: "snowflake", price: free, start: "festive:" + p.id, art: { Art.filter(p.id) })
+    })
+
+    static let sections: [CatalogSection] = [festive, backgrounds, cutouts, effects, frames, filters]
     private static let hidden: [CatalogSection] = (0..<3).map { backdrops($0, canvas: false) } + (0..<3).map { backdrops($0, canvas: true) } + [drawOn]
     static func find(_ id: String) -> CatalogSection? { (sections + hidden).first { $0.id == id } }
     static let everything: [Launch] = ai + quick + sizes + cutouts.items + effects.items + frames.items + filters.items
@@ -538,7 +542,7 @@ struct SettingsScreen: View {
             ScrollView {
                 VStack(spacing: 16) {
                     lookCard
-                    Text("PhotoDoor 17.0")
+                    Text("PhotoDoor 17.1")
                         .font(.footnote)
                         .foregroundColor(Theme.sub)
                         .padding(.top, 4)

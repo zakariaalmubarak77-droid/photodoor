@@ -237,6 +237,7 @@ struct EditorCategory: Identifiable {
         EditorCategory(id: "adjust", title: "ضبط", icon: "slider.horizontal.3"),
         EditorCategory(id: "filters", title: "فلاتر", icon: "camera.filters"),
         EditorCategory(id: "effects", title: "تأثيرات", icon: "wand.and.rays"),
+        EditorCategory(id: "festive", title: "مناسبات", icon: "snowflake"),
         EditorCategory(id: "crop", title: "قص", icon: "crop.rotate"),
         EditorCategory(id: "background", title: "الخلفية", icon: "person.crop.rectangle"),
         EditorCategory(id: "text", title: "نص", icon: "textformat"),
@@ -255,6 +256,8 @@ struct EditorView: View {
     @State private var current: UIImage?
     @State private var history: [UIImage] = []
     @State private var showOriginal = false
+    @State private var compareMode = false
+    @State private var compareX: CGFloat = 0.5
     @State private var unsaved = false
 
     @State private var busy = false
@@ -359,15 +362,20 @@ struct EditorView: View {
     }
 
     private var compareButton: some View {
-        Image(systemName: "rectangle.on.rectangle")
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundColor(.white)
-            .frame(width: 38, height: 38)
-            .background(showOriginal ? Theme.accent : Theme.tile2)
-            .clipShape(Circle())
-            .onLongPressGesture(minimumDuration: 0.01, maximumDistance: 60, perform: {}, onPressingChanged: { pressing in
-                showOriginal = pressing
-            })
+        Button {
+            guard original != nil, current != nil else { return }
+            compareX = 0.5
+            withAnimation(.easeInOut(duration: 0.15)) { compareMode.toggle() }
+        } label: {
+            Image(systemName: "arrow.left.and.right")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.white)
+                .frame(width: 38, height: 38)
+                .background(compareMode ? Theme.accent : Theme.tile2)
+                .clipShape(Circle())
+        }
+        .buttonStyle(PressStyle())
+        .disabled(current == nil || busy)
     }
 
     private func circle(_ icon: String, _ action: @escaping () -> Void) -> some View {
@@ -393,7 +401,9 @@ struct EditorView: View {
     private var canvas: some View {
         GeometryReader { geo in
             ZStack {
-                if let img = shown {
+                if compareMode, let before = original, let after = current {
+                    compareSlider(before: before, after: after, box: geo.size)
+                } else if let img = shown {
                     if (category == "text" || category == "draw") && !showOriginal {
                         overlayCanvas(img, geo.size)
                     } else {
@@ -419,6 +429,55 @@ struct EditorView: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .environment(\.layoutDirection, .leftToRight)
+    }
+
+    /// Before/after comparison: drag the divider to reveal the original on the
+    /// left and the edited photo on the right. Free, on-device.
+    private func compareSlider(before: UIImage, after: UIImage, box: CGSize) -> some View {
+        let x = max(0, min(box.width, box.width * compareX))
+        return ZStack {
+            Image(uiImage: after).resizable().scaledToFit()
+                .frame(width: box.width, height: box.height)
+            Image(uiImage: before).resizable().scaledToFit()
+                .frame(width: box.width, height: box.height)
+                .mask(HStack(spacing: 0) {
+                    Rectangle().frame(width: x)
+                    Spacer(minLength: 0)
+                })
+            VStack {
+                HStack {
+                    cmpTag("قبل")
+                    Spacer()
+                    cmpTag("بعد")
+                }
+                Spacer()
+            }
+            .padding(12)
+            Rectangle().fill(Color.white).frame(width: 2, height: box.height)
+                .position(x: x, y: box.height / 2)
+            Image(systemName: "arrow.left.and.right")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundColor(.black)
+                .frame(width: 36, height: 36)
+                .background(Color.white)
+                .clipShape(Circle())
+                .shadow(color: Color.black.opacity(0.3), radius: 3)
+                .position(x: x, y: box.height / 2)
+        }
+        .frame(width: box.width, height: box.height)
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+            compareX = min(1, max(0, v.location.x / box.width))
+        })
+    }
+
+    private func cmpTag(_ s: String) -> some View {
+        Text(s)
+            .font(.caption).fontWeight(.semibold)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(Color.black.opacity(0.6))
+            .foregroundColor(.white)
+            .clipShape(Capsule())
     }
 
     private func fitRect(_ image: CGSize, _ box: CGSize) -> CGRect {
@@ -530,6 +589,7 @@ struct EditorView: View {
         case "adjust": adjustPanel
         case "filters": presetPanel(FX.presets, "فلتر…")
         case "effects": presetPanel(FX.effects, "تأثير…")
+        case "festive": presetPanel(FX.festive, "مناسبة…")
         case "crop": cropPanel
         case "background": backgroundPanel
         case "text": textPanel
@@ -885,6 +945,10 @@ struct EditorView: View {
             let id = String(start.dropFirst(7))
             select("effects")
             applyLook(id, "تأثير…")
+        } else if start.hasPrefix("festive:") {
+            let id = String(start.dropFirst(8))
+            select("festive")
+            applyLook(id, "مناسبة…")
         } else if start.hasPrefix("backdrop:"), let b = Backdrop.find(String(start.dropFirst(9))) {
             select("background")
             applyBackdrop(b)
@@ -945,8 +1009,8 @@ struct EditorView: View {
                 previewBase = b
             }
         }
-        if category == "filters" || category == "effects" {
-            let list = category == "effects" ? FX.effects : FX.presets
+        if category == "filters" || category == "effects" || category == "festive" {
+            let list = category == "festive" ? FX.festive : (category == "effects" ? FX.effects : FX.presets)
             filterThumbs = [:]
             Task {
                 let thumbs: [String: UIImage] = await Task.detached(priority: .userInitiated) {

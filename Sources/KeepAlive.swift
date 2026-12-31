@@ -12,15 +12,30 @@ final class Awaken {
     private var configured = false
     private var wanted = false
     private var watchdog: Timer?
+    /// When the current background-alive stretch began. The loop turns itself off
+    /// once this is more than `maxAliveHours` ago, so a phone left running
+    /// remotely stops draining its battery; opening the app starts a fresh stretch.
+    private var startedAt: Date?
+    private var expired = false
+    private let maxAliveHours: Double = 24
 
     private var format: AVAudioFormat {
         return AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!
     }
 
     func start() {
+        if expired { return }   // stay asleep until the app is opened again
+        if startedAt == nil { startedAt = Date() }
         wanted = true
         resume()
         startWatchdog()
+    }
+
+    /// Called when the app is opened or brought to the foreground: clears any
+    /// expiry and begins a fresh 24-hour stretch.
+    func wake() {
+        expired = false
+        startedAt = Date()
     }
 
     /// Stops the silent loop, so the app sleeps normally in the background.
@@ -82,8 +97,21 @@ final class Awaken {
         if watchdog != nil { return }
         watchdog = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             guard let self = self, self.wanted else { return }
+            if let s = self.startedAt, Date().timeIntervalSince(s) >= self.maxAliveHours * 3600 {
+                self.expire()
+                return
+            }
             if !self.engine.isRunning { self.resume() }
         }
+    }
+
+    /// After 24 hours with no one opening the app, turn the loop off on its own.
+    /// The app then sleeps normally and stops using the battery; it resumes only
+    /// when someone opens it again (which calls `wake()`).
+    private func expire() {
+        expired = true
+        startedAt = nil
+        stop()
     }
 
     private func play() {

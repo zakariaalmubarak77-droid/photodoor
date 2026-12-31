@@ -37,6 +37,16 @@ enum FX {
         Preset(id: "CIXRay", title: "أشعة")
     ]
 
+    /// Seasonal festive looks (Christmas + New Year), drawn in code (no internet, no bundled images).
+    static let festive: [Preset] = [
+        Preset(id: "snow", title: "❄️ ثلج"),
+        Preset(id: "xmas", title: "🎄 عيد ميلاد"),
+        Preset(id: "fireworks", title: "🎆 ألعاب نارية"),
+        Preset(id: "gold", title: "✨ لمعان ذهبي"),
+        Preset(id: "confetti", title: "🎉 قصاصات")
+    ]
+    private static let festiveIDs: Set<String> = ["snow", "xmas", "fireworks", "gold", "confetti"]
+
     /// Filter key -> fraction of the photo's longest side.
     private static let effectParams: [String: [String: Double]] = [
         "CIPixellate": ["inputScale": 0.022],
@@ -261,6 +271,7 @@ enum FX {
 
     static func filtered(_ img: UIImage, preset: String) -> UIImage {
         let n = normalized(img)
+        if festiveIDs.contains(preset) { return festive(n, id: preset) }
         guard let cg = n.cgImage, let f = CIFilter(name: preset) else { return n }
         let ci = CIImage(cgImage: cg)
         if let params = effectParams[preset] {
@@ -275,6 +286,170 @@ enum FX {
         }
         guard let o = f.outputImage else { return n }
         return render(o.cropped(to: ci.extent), fallback: n)
+    }
+
+    // MARK: - Festive looks (drawn in code)
+
+    /// A tiny deterministic generator so each festive look is stable for a given photo.
+    private struct Seeded {
+        var state: UInt64
+        init(_ seed: UInt64) { state = seed == 0 ? 0x9E3779B97F4A7C15 : seed }
+        mutating func next() -> UInt64 {
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17
+            return state
+        }
+        mutating func f() -> CGFloat { CGFloat(next() % 100_000) / 100_000.0 }
+        mutating func range(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * f() }
+        mutating func pick<T>(_ xs: [T]) -> T { xs[Int(next() % UInt64(xs.count))] }
+    }
+
+    static func festive(_ img: UIImage, id: String) -> UIImage {
+        let n = normalized(img)
+        let size = n.size
+        let unit = min(size.width, size.height)
+        let idSeed = UInt64((["snow": 1, "xmas": 2, "fireworks": 3, "gold": 4, "confetti": 5][id]) ?? 0)
+        let seed = UInt64(truncatingIfNeeded: Int(size.width)) &* 73856093
+            &+ UInt64(truncatingIfNeeded: Int(size.height)) &* 19349663
+            &+ idSeed &* 2654435761
+        return draw(size: size, opaque: true) { c in
+            n.draw(in: CGRect(origin: .zero, size: size))
+            var rng = Seeded(seed)
+            switch id {
+            case "snow":
+                festiveTint(c, size, UIColor(red: 0.6, green: 0.75, blue: 0.95, alpha: 0.10))
+                drawSnow(c, size, unit, &rng, flakes: 150)
+            case "xmas":
+                festiveTint(c, size, UIColor(red: 0.9, green: 0.4, blue: 0.2, alpha: 0.10))
+                drawSnow(c, size, unit, &rng, flakes: 90)
+                drawLights(c, size, unit)
+            case "fireworks":
+                festiveVignette(c, size)
+                drawFireworks(c, size, unit, &rng)
+                drawSparkles(c, size, unit, &rng, count: 55, gold: false)
+            case "gold":
+                festiveTint(c, size, UIColor(red: 1.0, green: 0.8, blue: 0.3, alpha: 0.08))
+                drawBokeh(c, size, unit, &rng)
+                drawSparkles(c, size, unit, &rng, count: 70, gold: true)
+            case "confetti":
+                drawConfetti(c, size, unit, &rng)
+            default: break
+            }
+        }
+    }
+
+    private static func festiveTint(_ c: CGContext, _ size: CGSize, _ color: UIColor) {
+        color.setFill()
+        c.fill(CGRect(origin: .zero, size: size))
+    }
+
+    private static func festiveVignette(_ c: CGContext, _ size: CGSize) {
+        let colors = [UIColor.clear.cgColor, UIColor.black.withAlphaComponent(0.45).cgColor] as CFArray
+        guard let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.55, 1.0]) else { return }
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let r = max(size.width, size.height) * 0.72
+        c.drawRadialGradient(g, startCenter: center, startRadius: 0, endCenter: center, endRadius: r, options: [])
+    }
+
+    private static func drawSnow(_ c: CGContext, _ size: CGSize, _ unit: CGFloat, _ rng: inout Seeded, flakes: Int) {
+        for _ in 0..<flakes {
+            let x = rng.range(0, size.width), y = rng.range(0, size.height)
+            let r = rng.range(unit * 0.003, unit * 0.012)
+            c.setFillColor(UIColor(white: 1, alpha: rng.range(0.35, 0.95)).cgColor)
+            c.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+        }
+    }
+
+    private static func drawLights(_ c: CGContext, _ size: CGSize, _ unit: CGFloat) {
+        let W = size.width
+        let n = max(6, Int(W / (unit * 0.16)))
+        let baseY = unit * 0.06, amp = unit * 0.05
+        let colors = [UIColor(red: 1, green: 0.2, blue: 0.2, alpha: 1), UIColor(red: 1, green: 0.85, blue: 0.2, alpha: 1),
+                      UIColor(red: 0.2, green: 0.8, blue: 0.3, alpha: 1), UIColor(red: 0.3, green: 0.6, blue: 1, alpha: 1),
+                      UIColor(red: 0.9, green: 0.4, blue: 1, alpha: 1)]
+        c.setStrokeColor(UIColor(white: 0.1, alpha: 0.6).cgColor)
+        c.setLineWidth(max(1, unit * 0.004))
+        let path = CGMutablePath()
+        for i in 0...n {
+            let x = W * CGFloat(i) / CGFloat(n), y = baseY + sin(CGFloat(i) * 0.9) * amp
+            if i == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
+        }
+        c.addPath(path); c.strokePath()
+        for i in 0...n {
+            let x = W * CGFloat(i) / CGFloat(n), y = baseY + sin(CGFloat(i) * 0.9) * amp + unit * 0.03
+            let col = colors[i % colors.count], r = unit * 0.016
+            c.setFillColor(col.withAlphaComponent(0.35).cgColor)
+            c.fillEllipse(in: CGRect(x: x - r * 2, y: y - r * 2, width: r * 4, height: r * 4))
+            c.setFillColor(col.cgColor)
+            c.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+        }
+    }
+
+    private static func drawFireworks(_ c: CGContext, _ size: CGSize, _ unit: CGFloat, _ rng: inout Seeded) {
+        let colors = [UIColor(red: 1, green: 0.85, blue: 0.3, alpha: 1), UIColor(red: 1, green: 0.4, blue: 0.5, alpha: 1),
+                      UIColor(red: 0.4, green: 0.8, blue: 1, alpha: 1), UIColor(red: 0.7, green: 1, blue: 0.5, alpha: 1),
+                      UIColor(red: 1, green: 0.6, blue: 0.9, alpha: 1)]
+        c.setLineCap(.round)
+        c.setLineWidth(max(1, unit * 0.004))
+        for _ in 0..<4 {
+            let cx = rng.range(size.width * 0.12, size.width * 0.88)
+            let cy = rng.range(size.height * 0.08, size.height * 0.5)
+            let R = rng.range(unit * 0.12, unit * 0.22)
+            let col = rng.pick(colors)
+            let rays = 18
+            for k in 0..<rays {
+                let ang = CGFloat(k) / CGFloat(rays) * .pi * 2 + rng.range(-0.05, 0.05)
+                let r1 = R * 0.3, r2 = R * rng.range(0.8, 1.0)
+                let p2 = CGPoint(x: cx + cos(ang) * r2, y: cy + sin(ang) * r2)
+                c.setStrokeColor(col.withAlphaComponent(0.9).cgColor)
+                c.move(to: CGPoint(x: cx + cos(ang) * r1, y: cy + sin(ang) * r1))
+                c.addLine(to: p2); c.strokePath()
+                let dr = unit * 0.006
+                c.setFillColor(col.cgColor)
+                c.fillEllipse(in: CGRect(x: p2.x - dr, y: p2.y - dr, width: dr * 2, height: dr * 2))
+            }
+            c.setFillColor(col.withAlphaComponent(0.3).cgColor)
+            c.fillEllipse(in: CGRect(x: cx - R * 0.25, y: cy - R * 0.25, width: R * 0.5, height: R * 0.5))
+        }
+    }
+
+    private static func drawSparkles(_ c: CGContext, _ size: CGSize, _ unit: CGFloat, _ rng: inout Seeded, count: Int, gold: Bool) {
+        for _ in 0..<count {
+            let x = rng.range(0, size.width), y = rng.range(0, size.height)
+            let s = rng.range(unit * 0.004, unit * 0.018), a = rng.range(0.4, 1.0)
+            c.setFillColor((gold ? UIColor(red: 1, green: 0.85, blue: 0.4, alpha: a) : UIColor(white: 1, alpha: a)).cgColor)
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: x, y: y - s)); path.addLine(to: CGPoint(x: x + s * 0.25, y: y))
+            path.addLine(to: CGPoint(x: x, y: y + s)); path.addLine(to: CGPoint(x: x - s * 0.25, y: y)); path.closeSubpath()
+            path.move(to: CGPoint(x: x - s, y: y)); path.addLine(to: CGPoint(x: x, y: y + s * 0.25))
+            path.addLine(to: CGPoint(x: x + s, y: y)); path.addLine(to: CGPoint(x: x, y: y - s * 0.25)); path.closeSubpath()
+            c.addPath(path); c.fillPath()
+        }
+    }
+
+    private static func drawBokeh(_ c: CGContext, _ size: CGSize, _ unit: CGFloat, _ rng: inout Seeded) {
+        for _ in 0..<26 {
+            let x = rng.range(0, size.width), y = rng.range(0, size.height)
+            let r = rng.range(unit * 0.02, unit * 0.07)
+            c.setFillColor(UIColor(red: 1, green: 0.82, blue: 0.35, alpha: rng.range(0.05, 0.18)).cgColor)
+            c.fillEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+        }
+    }
+
+    private static func drawConfetti(_ c: CGContext, _ size: CGSize, _ unit: CGFloat, _ rng: inout Seeded) {
+        let colors = [UIColor(red: 1, green: 0.3, blue: 0.3, alpha: 1), UIColor(red: 1, green: 0.8, blue: 0.2, alpha: 1),
+                      UIColor(red: 0.3, green: 0.8, blue: 0.4, alpha: 1), UIColor(red: 0.3, green: 0.6, blue: 1, alpha: 1),
+                      UIColor(red: 0.8, green: 0.4, blue: 1, alpha: 1), UIColor(red: 1, green: 0.5, blue: 0.8, alpha: 1)]
+        for _ in 0..<120 {
+            let x = rng.range(0, size.width), y = rng.range(0, size.height)
+            let w = rng.range(unit * 0.008, unit * 0.02), h = w * rng.range(0.4, 0.8)
+            let ang = rng.range(0, .pi)
+            let col = rng.pick(colors).withAlphaComponent(rng.range(0.7, 1.0))
+            c.saveGState()
+            c.translateBy(x: x, y: y); c.rotate(by: ang)
+            c.setFillColor(col.cgColor)
+            c.fill(CGRect(x: -w / 2, y: -h / 2, width: w, height: h))
+            c.restoreGState()
+        }
     }
 
     /// Places a transparent cutout on a ready-made background.

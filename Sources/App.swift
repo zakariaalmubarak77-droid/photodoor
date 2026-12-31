@@ -325,6 +325,7 @@ struct RootView: View {
         }
         .onChange(of: phase) { newPhase in
             if newPhase == .active && !Shot.active {
+                Awaken.shared.wake()
                 model.boot()
                 if PhotoLib.shared.access == .granted { PhotoLib.shared.reload() }
             }
